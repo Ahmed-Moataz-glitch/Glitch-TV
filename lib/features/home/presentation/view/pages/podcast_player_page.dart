@@ -1,8 +1,10 @@
+import 'dart:isolate';
 import 'dart:convert';
 import 'dart:async';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
+import 'package:glitch_tv/core/services/radio_audio_controller.dart';
 import 'package:glitch_tv/core/utils/app_colors.dart';
 import 'package:glitch_tv/core/utils/app_theme.dart';
 import 'package:glitch_tv/core/utils/app_toast.dart';
@@ -96,7 +98,7 @@ class _PodcastPlayerPageState extends State<PodcastPlayerPage>
   @override
   void initState() {
     super.initState();
-    _audioPlayer = AudioPlayer();
+    _audioPlayer = AudioPlayer(useProxyForRequestHeaders: false);
 
     _podcastsQueue = widget.podcastsList.isNotEmpty
         ? widget.podcastsList
@@ -282,6 +284,48 @@ class _PodcastPlayerPageState extends State<PodcastPlayerPage>
     }
   }
 
+  static Future<List<PodcastEpisode>> _parseEpisodesInIsolate(
+    List<int> bytes,
+    String fallbackTitle,
+  ) {
+    return Isolate.run(() {
+      final bodyText = utf8.decode(bytes, allowMalformed: true);
+      final document = xml.XmlDocument.parse(bodyText);
+      final items = document.findAllElements('item');
+      final list = <PodcastEpisode>[];
+
+      for (final item in items) {
+        final titleElement = item.findElements('title');
+        final enclosureElement = item.findElements('enclosure');
+        if (enclosureElement.isNotEmpty) {
+          final url = enclosureElement.first.getAttribute('url');
+          final type = enclosureElement.first.getAttribute('type') ?? '';
+          if (url != null && url.isNotEmpty) {
+            if (type.contains('audio') ||
+                url.contains('.mp3') ||
+                url.contains('.m4a') ||
+                url.contains('.aac') ||
+                type.isEmpty) {
+              final title = titleElement.isNotEmpty
+                  ? titleElement.first.innerText.trim()
+                  : fallbackTitle;
+
+              final pubDateEl = item.findElements('pubDate');
+              final pubDate = pubDateEl.isNotEmpty
+                  ? pubDateEl.first.innerText
+                  : '';
+
+              list.add(
+                PodcastEpisode(title: title, audioUrl: url, pubDate: pubDate),
+              );
+            }
+          }
+        }
+      }
+      return list;
+    });
+  }
+
   Future<List<PodcastEpisode>> _fetchEpisodesFromFeed(String feedUrl) async {
     if (feedUrl.isEmpty) return [];
     try {
@@ -297,40 +341,10 @@ class _PodcastPlayerPageState extends State<PodcastPlayerPage>
           .timeout(const Duration(seconds: 15));
 
       if (response.statusCode == 200) {
-        final bodyText = utf8.decode(response.bodyBytes, allowMalformed: true);
-        final document = xml.XmlDocument.parse(bodyText);
-        final items = document.findAllElements('item');
-        final episodes = <PodcastEpisode>[];
-
-        for (var item in items) {
-          final titleElement = item.findElements('title');
-          final enclosureElement = item.findElements('enclosure');
-          if (enclosureElement.isNotEmpty) {
-            final url = enclosureElement.first.getAttribute('url');
-            final type = enclosureElement.first.getAttribute('type') ?? '';
-            if (url != null && url.isNotEmpty) {
-              if (type.contains('audio') ||
-                  url.contains('.mp3') ||
-                  url.contains('.m4a') ||
-                  url.contains('.aac') ||
-                  type.isEmpty) {
-                final title = titleElement.isNotEmpty
-                    ? titleElement.first.innerText.trim()
-                    : _currentPodcast.name;
-
-                final pubDateEl = item.findElements('pubDate');
-                final pubDate = pubDateEl.isNotEmpty
-                    ? pubDateEl.first.innerText
-                    : '';
-
-                episodes.add(
-                  PodcastEpisode(title: title, audioUrl: url, pubDate: pubDate),
-                );
-              }
-            }
-          }
-        }
-        return episodes;
+        return await _parseEpisodesInIsolate(
+          response.bodyBytes,
+          _currentPodcast.name,
+        );
       }
     } catch (e) {
       debugPrint('RSS feed parsing error: $e');
@@ -354,6 +368,10 @@ class _PodcastPlayerPageState extends State<PodcastPlayerPage>
     }
 
     try {
+      await RadioAudioController.instance.stopForExternalPlayback(
+        keepPlayer: _audioPlayer,
+      );
+      RadioAudioController.instance.registerExternalPlayer(_audioPlayer);
       await _audioPlayer.stop();
 
       // Check download status for UI & offline source selection
@@ -962,8 +980,8 @@ class _PodcastPlayerPageState extends State<PodcastPlayerPage>
 
   @override
   Widget build(BuildContext context) {
-    final devicePixelRatio = MediaQuery.of(context).devicePixelRatio;
-    final size = MediaQuery.of(context).size;
+    final devicePixelRatio = MediaQuery.devicePixelRatioOf(context);
+    final size = MediaQuery.sizeOf(context);
     final epTitle = _currentEpisode?.title ?? _currentPodcast.name;
     final l10n = context.l10n;
 

@@ -91,34 +91,39 @@ class RadioStationDto {
     return uniqueStations;
   }
 
+  static final RegExp _diacriticsRegex = RegExp(r'[\u064B-\u065F\u0670]');
+  static final RegExp _alefRegex = RegExp(r'[أإآٱ]');
+  static final RegExp _punctuationRegex =
+      RegExp(r'[\.,\-_/\\|:;()\[\]{}!@#$%^&*+=~`<>"?]');
+  static final RegExp _whitespaceRegex = RegExp(r'\s+');
+  static final RegExp _schemeRegex = RegExp(r'^https?:\/\/');
+
   static String _normalizeStationName(String name) {
     var normalized = name.toLowerCase().trim();
 
     // Remove Arabic diacritics / tashkeel
-    normalized =
-        normalized.replaceAll(RegExp(r'[\u064B-\u065F\u0670]'), '');
+    normalized = normalized.replaceAll(_diacriticsRegex, '');
 
     // Normalize Arabic characters
     normalized = normalized
-        .replaceAll(RegExp(r'[أإآٱ]'), 'ا')
+        .replaceAll(_alefRegex, 'ا')
         .replaceAll('ة', 'ه')
         .replaceAll('ى', 'ي')
         .replaceAll('ؤ', 'و')
         .replaceAll('ئ', 'ي');
 
     // Remove punctuation, brackets, and symbols
-    normalized = normalized.replaceAll(
-        RegExp(r'[\.,\-_/\\|:;()\[\]{}!@#$%^&*+=~`<>"?]'), ' ');
+    normalized = normalized.replaceAll(_punctuationRegex, ' ');
 
     // Normalize multiple spaces into single space
-    normalized = normalized.replaceAll(RegExp(r'\s+'), ' ').trim();
+    normalized = normalized.replaceAll(_whitespaceRegex, ' ').trim();
 
     return normalized;
   }
 
   static String _normalizeUrl(String url) {
     var normalized = url.trim().toLowerCase();
-    normalized = normalized.replaceFirst(RegExp(r'^https?:\/\/'), '');
+    normalized = normalized.replaceFirst(_schemeRegex, '');
     final queryIdx = normalized.indexOf('?');
     if (queryIdx != -1) {
       normalized = normalized.substring(0, queryIdx);
@@ -129,8 +134,41 @@ class RadioStationDto {
     return normalized;
   }
 
+  static final RegExp _zenoHostRegex = RegExp(r'^stream(?:-\d+)?\.zeno\.fm$');
+  static final RegExp _radioJarHostRegex = RegExp(
+    r'^(?:n[0-9a-z]+|stream)\.radiojar\.com$',
+  );
+  static final RegExp _malformedHtmlAttrSuffix = RegExp(r'''(?:%22|["'])[\s\S]*$''');
+
+  static String normalizeStreamUrl(String rawUrl) {
+    var cleaned = rawUrl
+        .trim()
+        .replaceAll('&amp;', '&')
+        .replaceFirst(_malformedHtmlAttrSuffix, '')
+        .trim();
+    if (cleaned.isEmpty) return '';
+
+    final uri = Uri.tryParse(cleaned);
+    if (uri == null || uri.host.isEmpty) return cleaned;
+
+    final hostLower = uri.host.toLowerCase();
+    final path = uri.path.replaceFirst(RegExp(r'^/+'), '');
+
+    // Use the load-balanced entry endpoint without short-lived edge tokens
+    // so ExoPlayer obtains a fresh redirect on initial play and reconnects.
+    if (_zenoHostRegex.hasMatch(hostLower) && path.isNotEmpty) {
+      return 'https://stream.zeno.fm/$path';
+    }
+    if (_radioJarHostRegex.hasMatch(hostLower) && path.isNotEmpty) {
+      return 'https://stream.radiojar.com/$path';
+    }
+
+    return cleaned;
+  }
+
   RadioStationEntity toEntity() {
-    final streamUrl = urlResolved.isNotEmpty ? urlResolved : url;
+    final rawStreamUrl = urlResolved.isNotEmpty ? urlResolved : url;
+    final streamUrl = normalizeStreamUrl(rawStreamUrl);
     return RadioStationEntity(
       id: stationUuid,
       name: name,

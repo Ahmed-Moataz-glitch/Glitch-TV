@@ -72,7 +72,13 @@ class _AppSectionState extends State<AppSection> {
       child: Scaffold(
         body: IndexedStack(
           index: _currentIndex,
-          children: _pages,
+          children: List.generate(
+            _pages.length,
+            (index) => TickerMode(
+              enabled: _currentIndex == index,
+              child: _pages[index],
+            ),
+          ),
         ),
       bottomNavigationBar: SafeArea(
         top: false,

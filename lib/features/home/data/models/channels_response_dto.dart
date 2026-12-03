@@ -14,19 +14,20 @@ class ChannelsResponseDto {
   String? replacedBy;
   String? website;
 
-  ChannelsResponseDto(
-      {this.id,
-      this.name,
-      this.altNames,
-      this.network,
-      this.owners,
-      this.country,
-      this.categories,
-      this.isNsfw,
-      this.launched,
-      this.closed,
-      this.replacedBy,
-      this.website});
+  ChannelsResponseDto({
+    this.id,
+    this.name,
+    this.altNames,
+    this.network,
+    this.owners,
+    this.country,
+    this.categories,
+    this.isNsfw,
+    this.launched,
+    this.closed,
+    this.replacedBy,
+    this.website,
+  });
 
   ChannelsResponseDto.fromJson(Map<String, dynamic> json) {
     id = json['id'];
@@ -47,6 +48,23 @@ class ChannelsResponseDto {
     closed = json['closed'];
     replacedBy = json['replaced_by'];
     website = json['website'];
+  }
+
+  Map<String, dynamic> toJson() {
+    return {
+      'id': id,
+      'name': name,
+      'alt_names': altNames,
+      'network': network,
+      'owners': owners,
+      'country': country,
+      'categories': categories,
+      'is_nsfw': isNsfw,
+      'launched': launched,
+      'closed': closed,
+      'replaced_by': replacedBy,
+      'website': website,
+    };
   }
 
   static List<ChannelsResponseDto> fromJsonList(

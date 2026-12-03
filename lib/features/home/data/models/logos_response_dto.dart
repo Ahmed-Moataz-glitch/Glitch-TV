@@ -34,6 +34,19 @@ class LogosResponseDto {
     url = json['url'];
   }
 
+  Map<String, dynamic> toJson() {
+    return {
+      'channel': channel,
+      'feed': feed,
+      'in_use': inUse,
+      'tags': tags,
+      'width': width,
+      'height': height,
+      'format': format,
+      'url': url,
+    };
+  }
+
   static List<LogosResponseDto> fromJsonList(
     List<dynamic> jsonList, {
     Set<String>? allowedChannelIds,

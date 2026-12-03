@@ -170,7 +170,16 @@ class _HomePageState extends State<HomePage>
                 borderRadius: BorderRadius.circular(24.r),
               ),
             ),
-            Lottie.asset(AppAssets.glitchTvLottie, width: 64.w, height: 64.h),
+            RepaintBoundary(
+              child: Lottie.asset(
+                AppAssets.glitchTvLottie,
+                width: 64.w,
+                height: 64.h,
+                backgroundLoading: true,
+                frameRate: const FrameRate(24),
+                renderCache: RenderCache.raster,
+              ),
+            ),
           ],
         ),
         SizedBox(width: 8.w),

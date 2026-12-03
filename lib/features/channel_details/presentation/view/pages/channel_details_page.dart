@@ -62,9 +62,9 @@ class _ChannelDetailsPageState extends State<ChannelDetailsPage> {
   @override
   Widget build(BuildContext context) {
     final channel = widget.channelItem.channel;
-    final isFavorite = context
-        .watch<FavoritesCubit>()
-        .isChannelFavorite(widget.channelItem.channel.id);
+    final isFavorite = context.select<FavoritesCubit, bool>(
+      (cubit) => cubit.isChannelFavorite(channel.id),
+    );
     final l10n = context.l10n;
 
     return BlocProvider.value(
@@ -145,10 +145,9 @@ class _ChannelDetailsPageState extends State<ChannelDetailsPage> {
               },
               builder: (context, state) {
                 return CustomScrollView(
+                  cacheExtent: 500,
                   physics: const AlwaysScrollableScrollPhysics(
-                    parent: BouncingScrollPhysics(
-                      decelerationRate: ScrollDecelerationRate.fast,
-                    ),
+                    parent: BouncingScrollPhysics(),
                   ),
                   slivers: [
                     SliverPadding(

@@ -145,10 +145,9 @@ class _PodcastDetailsPageState extends State<PodcastDetailsPage> {
               },
               builder: (context, state) {
                 return CustomScrollView(
+                  cacheExtent: 500,
                   physics: const AlwaysScrollableScrollPhysics(
-                    parent: BouncingScrollPhysics(
-                      decelerationRate: ScrollDecelerationRate.fast,
-                    ),
+                    parent: BouncingScrollPhysics(),
                   ),
                   slivers: [
                     SliverPadding(

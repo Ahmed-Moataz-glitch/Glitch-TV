@@ -22,7 +22,7 @@ class EpgProgrammeEntity {
   bool get isLive {
     if (startTime == null || stopTime == null) return false;
     final now = DateTime.now();
-    return now.isAfter(startTime!) && now.isBefore(stopTime!);
+    return !now.isBefore(startTime!) && now.isBefore(stopTime!);
   }
 
   bool get isPast {
@@ -37,7 +37,7 @@ class EpgProgrammeEntity {
 
   bool isOnDate(DateTime date) {
     final startOfDay = DateTime(date.year, date.month, date.day);
-    final endOfDay = DateTime(date.year, date.month, date.day, 23, 59, 59);
+    final endOfDay = DateTime(date.year, date.month, date.day + 1);
 
     if (startTime != null && stopTime != null) {
       return stopTime!.isAfter(startOfDay) && startTime!.isBefore(endOfDay);

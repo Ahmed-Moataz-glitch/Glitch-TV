@@ -19,41 +19,30 @@ class _EpgCardState extends State<EpgCard> {
   @override
   Widget build(BuildContext context) {
     final prog = widget.programme;
-    final isLive = prog.isLive;
+    final now = DateTime.now();
+    final isLive = prog.startTime != null &&
+        prog.stopTime != null &&
+        now.isAfter(prog.startTime!) &&
+        now.isBefore(prog.stopTime!);
+    final isPast =
+        !isLive && prog.stopTime != null && prog.stopTime!.isBefore(now);
     final l10n = context.l10n;
 
-    return AnimatedContainer(
-      duration: const Duration(milliseconds: 250),
-      margin: EdgeInsets.only(bottom: 12.h),
-      decoration: BoxDecoration(
-        color: isLive ? AppColors.primary.withAlpha(25) : context.cardBg,
-        borderRadius: BorderRadius.circular(16.r),
-        border: Border.all(
-          color: isLive
-              ? AppColors.primaryLight
-              : (context.isDark
-                    ? Colors.white.withValues(alpha: 0.08)
-                    : Colors.black.withValues(alpha: 0.06)),
-          width: isLive ? 1.5 : 1.0,
+    return RepaintBoundary(
+      child: Container(
+        margin: EdgeInsets.only(bottom: 12.h),
+        decoration: BoxDecoration(
+          color: isLive ? AppColors.primary.withAlpha(25) : context.cardBg,
+          borderRadius: BorderRadius.circular(16.r),
+          border: Border.all(
+            color: isLive
+                ? AppColors.primaryLight
+                : (context.isDark
+                      ? Colors.white.withValues(alpha: 0.08)
+                      : Colors.black.withValues(alpha: 0.06)),
+            width: isLive ? 1.5 : 1.0,
+          ),
         ),
-        boxShadow: isLive
-            ? [
-                BoxShadow(
-                  color: AppColors.primary.withAlpha(60),
-                  blurRadius: 10,
-                  offset: const Offset(0, 4),
-                ),
-              ]
-            : [
-                BoxShadow(
-                  color: Colors.black.withValues(
-                    alpha: context.isDark ? 0.2 : 0.05,
-                  ),
-                  blurRadius: 6,
-                  offset: const Offset(0, 2),
-                ),
-              ],
-      ),
       child: Material(
         color: Colors.transparent,
         child: InkWell(
@@ -145,7 +134,7 @@ class _EpgCardState extends State<EpgCard> {
                           ],
                         ),
                       ),
-                    ] else if (prog.isPast) ...[
+                    ] else if (isPast) ...[
                       Text(
                         'Finished',
                         style: TextStyle(
@@ -223,6 +212,7 @@ class _EpgCardState extends State<EpgCard> {
           ),
         ),
       ),
+    ),
     );
   }
 }

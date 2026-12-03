@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:isolate';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:glitch_tv/core/utils/api_result.dart';
 import 'package:glitch_tv/features/home/domain/entities/podcast_entity.dart';
@@ -14,6 +15,7 @@ class PodcastDetailsCubit extends Cubit<PodcastDetailsState> {
   String _searchQuery = '';
   bool _isNewestFirst = true;
   Timer? _searchDebounce;
+  int _filterGeneration = 0;
 
   PodcastDetailsCubit({
     required this.fetchPodcastEpisodesUseCase,
@@ -26,6 +28,30 @@ class PodcastDetailsCubit extends Cubit<PodcastDetailsState> {
     return super.close();
   }
 
+  static List<PodcastEpisodeEntity> _filterEpisodes({
+    required List<PodcastEpisodeEntity> episodes,
+    required String query,
+    required bool isNewestFirst,
+  }) {
+    List<PodcastEpisodeEntity> filtered = episodes;
+
+    if (query.isNotEmpty) {
+      filtered = filtered.where((ep) {
+        final title = ep.title.toLowerCase();
+        final desc = ep.description.toLowerCase();
+        return title.contains(query) || desc.contains(query);
+      }).toList();
+    } else {
+      filtered = List.from(episodes);
+    }
+
+    if (!isNewestFirst) {
+      filtered = filtered.reversed.toList();
+    }
+
+    return filtered;
+  }
+
   Future<void> loadEpisodes({bool forceRefresh = false}) async {
     emit(PodcastDetailsLoading());
 
@@ -34,11 +60,12 @@ class PodcastDetailsCubit extends Cubit<PodcastDetailsState> {
       fallbackArtwork: podcast.artworkUrl,
       forceRefresh: forceRefresh,
     );
+    if (isClosed) return;
 
     switch (result) {
       case ApiSuccess<List<PodcastEpisodeEntity>>():
         _allEpisodes = result.data ?? [];
-        _applyFiltersAndEmit();
+        await _applyFiltersAndEmit();
         break;
       case ApiError<List<PodcastEpisodeEntity>>():
         emit(PodcastDetailsError(result.message));
@@ -59,27 +86,46 @@ class PodcastDetailsCubit extends Cubit<PodcastDetailsState> {
     _applyFiltersAndEmit();
   }
 
-  void _applyFiltersAndEmit() {
-    List<PodcastEpisodeEntity> filtered = List.from(_allEpisodes);
+  static Future<List<PodcastEpisodeEntity>> _filterEpisodesInIsolate({
+    required List<PodcastEpisodeEntity> episodes,
+    required String query,
+    required bool isNewestFirst,
+  }) {
+    return Isolate.run(
+      () => _filterEpisodes(
+        episodes: episodes,
+        query: query,
+        isNewestFirst: isNewestFirst,
+      ),
+    );
+  }
 
-    if (_searchQuery.isNotEmpty) {
-      filtered = filtered.where((ep) {
-        final title = ep.title.toLowerCase();
-        final desc = ep.description.toLowerCase();
-        return title.contains(_searchQuery) || desc.contains(_searchQuery);
-      }).toList();
-    }
+  Future<void> _applyFiltersAndEmit() async {
+    final generation = ++_filterGeneration;
+    final episodes = _allEpisodes;
+    final query = _searchQuery;
+    final isNewestFirst = _isNewestFirst;
 
-    if (!_isNewestFirst) {
-      filtered = filtered.reversed.toList();
-    }
+    final filtered = episodes.length >= 80
+        ? await _filterEpisodesInIsolate(
+            episodes: episodes,
+            query: query,
+            isNewestFirst: isNewestFirst,
+          )
+        : _filterEpisodes(
+            episodes: episodes,
+            query: query,
+            isNewestFirst: isNewestFirst,
+          );
+
+    if (isClosed || generation != _filterGeneration) return;
 
     emit(PodcastDetailsSuccess(
       podcast: podcast,
       allEpisodes: _allEpisodes,
       filteredEpisodes: filtered,
-      searchQuery: _searchQuery,
-      isNewestFirst: _isNewestFirst,
+      searchQuery: query,
+      isNewestFirst: isNewestFirst,
     ));
   }
 }

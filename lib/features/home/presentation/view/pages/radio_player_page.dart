@@ -1,13 +1,13 @@
-import 'dart:async';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
+import 'package:glitch_tv/core/services/radio_audio_controller.dart';
 import 'package:glitch_tv/core/utils/app_colors.dart';
 import 'package:glitch_tv/core/utils/app_theme.dart';
 import 'package:glitch_tv/core/utils/app_toast.dart';
 import 'package:glitch_tv/features/home/domain/entities/radio_station_entity.dart';
-import 'package:just_audio/just_audio.dart';
-import 'package:just_audio_background/just_audio_background.dart';
+import 'package:glitch_tv/features/home/presentation/view_model/home_cubit.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:toastification/toastification.dart';
 
@@ -21,204 +21,101 @@ class RadioPlayerPage extends StatefulWidget {
     this.stationsList = const [],
   });
 
+  static void stopRadio() {
+    RadioAudioController.instance.stopRadio();
+  }
+
   @override
   State<RadioPlayerPage> createState() => _RadioPlayerPageState();
 }
 
 class _RadioPlayerPageState extends State<RadioPlayerPage>
     with SingleTickerProviderStateMixin {
-  late final AudioPlayer _player;
-  late int _currentIndex;
-  late List<RadioStationEntity> _playlist;
-
-  bool _isPlaying = false;
-  bool _isLoading = true;
-  double _volume = 1.0;
-  bool _isMuted = false;
-  String _nowPlayingMetadata = '';
-  int _loadGeneration = 0;
-  Timer? _switchDebounceTimer;
-
-  StreamSubscription<PlayerState>? _playerStateSub;
-  StreamSubscription<IcyMetadata?>? _icyMetadataSub;
+  final RadioAudioController _controller = RadioAudioController.instance;
   late AnimationController _pulseController;
+  late int _lastErrorVersion;
+
+  List<RadioStationEntity> get _playlist =>
+      _controller.playlist.isNotEmpty ? _controller.playlist : [widget.station];
+
+  RadioStationEntity get _currentStation =>
+      _controller.currentStation ?? widget.station;
+
+  int get _currentIndex => _controller.currentIndex;
+  bool get _isPlaying => _controller.isPlaying;
+  bool get _isLoading => _controller.isLoading || _controller.isReconnecting;
+  double get _volume => _controller.volume;
+  bool get _isMuted => _controller.isMuted;
+  String get _nowPlayingMetadata => _controller.nowPlayingMetadata;
 
   @override
   void initState() {
     super.initState();
-    _player = AudioPlayer();
+    _lastErrorVersion = _controller.errorVersion;
 
     _pulseController = AnimationController(
       vsync: this,
       duration: const Duration(seconds: 2),
     )..repeat(reverse: true);
 
-    _playlist = widget.stationsList.isNotEmpty
+    _controller.addListener(_onControllerChanged);
+
+    final initialPlaylist = widget.stationsList.isNotEmpty
         ? widget.stationsList
-        : [widget.station];
+        : (_controller.playlist.isNotEmpty
+            ? _controller.playlist
+            : [widget.station]);
 
-    final foundIndex = _playlist.indexWhere(
-      (element) => element.id == widget.station.id,
-    );
-    _currentIndex = foundIndex != -1 ? foundIndex : 0;
-
-    _initRadioPlayer();
-  }
-
-  AudioSource _createAudioSource(RadioStationEntity station) {
-    final streamUrl = station.streamUrl.isNotEmpty
-        ? station.streamUrl.trim()
-        : 'http://stream.zeno.fm/f3wvbbqmdg8uv';
-
-    Uri? artUri;
-    if (station.favicon.isNotEmpty) {
-      artUri = Uri.tryParse(station.favicon.trim());
-    }
-
-    return AudioSource.uri(
-      Uri.parse(streamUrl),
-      tag: MediaItem(
-        id: station.id.isNotEmpty ? station.id : streamUrl,
-        album: station.country.isNotEmpty ? station.country : 'Egypt Live Radio',
-        title: station.name,
-        artist: station.tags.isNotEmpty ? station.tags : 'Glitch TV Live Radio',
-        artUri: artUri,
-      ),
-      headers: const {
-        'User-Agent':
-            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-        'Accept': '*/*',
-        'Icy-MetaData': '1',
-      },
+    _controller.openStation(
+      station: widget.station,
+      stationsList: initialPlaylist,
     );
   }
 
-  void _initRadioPlayer() {
-    _playerStateSub = _player.playerStateStream.listen((state) {
-      if (mounted) {
-        setState(() {
-          _isPlaying = state.playing;
-          _isLoading = (state.processingState == ProcessingState.loading ||
-                  state.processingState == ProcessingState.buffering) &&
-              !state.playing;
-        });
-      }
-    });
-
-    _icyMetadataSub = _player.icyMetadataStream.listen((metadata) {
-      if (mounted) {
-        final title = metadata?.info?.title?.trim() ?? '';
-        if (title.isNotEmpty) {
-          setState(() {
-            _nowPlayingMetadata = title;
-          });
-        }
-      }
-    });
-
-    _loadAndPlay();
-  }
-
-  Future<void> _loadAndPlay() async {
-    final int currentGen = ++_loadGeneration;
-
-    if (mounted) {
-      setState(() {
-        _isLoading = true;
-        _nowPlayingMetadata = '';
-      });
-    }
-
-    try {
-      final source = _createAudioSource(_currentStation);
-      if (_loadGeneration != currentGen) return;
-
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_playlist.length <= 1) {
       try {
-        await _player.play();
+        final homeState = context.read<HomeCubit>().state;
+        if (homeState is HomeSuccess && homeState.radioStations.length > 1) {
+          _controller.updatePlaylistIfExpanded(
+            homeState.radioStations,
+            widget.station.id,
+          );
+        }
       } catch (_) {}
+    }
+  }
 
-      if (_loadGeneration != currentGen) return;
-
-      await _player.setAudioSource(source, preload: true);
-
-      if (_loadGeneration != currentGen) return;
-
-      await _player.play();
-    } catch (e) {
-      if (_loadGeneration != currentGen) return;
-
-      final errStr = e.toString().toLowerCase();
-      // Silently ignore aborted/cancelled requests caused by rapid switching
-      if (errStr.contains('abort') ||
-          errStr.contains('cancel') ||
-          errStr.contains('interrupted') ||
-          errStr.contains('connection reset')) {
-        return;
-      }
-
-      debugPrint('Radio playback error: $e');
-      if (mounted) {
+  void _onControllerChanged() {
+    if (!mounted) return;
+    if (_controller.errorVersion > _lastErrorVersion) {
+      _lastErrorVersion = _controller.errorVersion;
+      final message = _controller.lastErrorMessage;
+      if (message != null && message.isNotEmpty) {
         AppToast.showToast(
           context: context,
           title: context.l10n?.error ?? 'Playback Error',
-          description: 'Failed to play radio stream.',
+          description: message,
           type: ToastificationType.error,
         );
       }
-    } finally {
-      if (mounted && _loadGeneration == currentGen) {
-        setState(() {
-          _isLoading = false;
-        });
-      }
     }
+    setState(() {});
   }
 
   @override
   void dispose() {
-    _loadGeneration++;
-    _switchDebounceTimer?.cancel();
+    _controller.removeListener(_onControllerChanged);
     _pulseController.dispose();
-    _playerStateSub?.cancel();
-    _icyMetadataSub?.cancel();
-    // _player.stop();
-    // _player.dispose();
     super.dispose();
   }
 
-  RadioStationEntity get _currentStation => _playlist[_currentIndex];
-
-  Future<void> _playOrPause() async {
-    try {
-      if (_player.playing) {
-        await _player.pause();
-      } else {
-        if (_player.processingState == ProcessingState.idle) {
-          await _loadAndPlay();
-        } else {
-          await _player.play();
-        }
-      }
-    } catch (e) {
-      debugPrint('Play/Pause error: $e');
-    }
-  }
+  Future<void> _playOrPause() => _controller.playOrPause();
 
   void _changeStation(int newIndex) {
-    if (_playlist.isEmpty) return;
-    _switchDebounceTimer?.cancel();
-
-    setState(() {
-      _currentIndex = newIndex;
-      _isLoading = true;
-      _nowPlayingMetadata = '';
-    });
-
-    _switchDebounceTimer = Timer(const Duration(milliseconds: 200), () {
-      if (mounted) {
-        _loadAndPlay();
-      }
-    });
+    _controller.selectStationIndex(newIndex);
   }
 
   void _playNext() {
@@ -352,15 +249,7 @@ class _RadioPlayerPageState extends State<RadioPlayerPage>
     );
   }
 
-  Future<void> _changeVolume(double val) async {
-    setState(() {
-      _volume = val;
-      _isMuted = val == 0.0;
-    });
-    try {
-      await _player.setVolume(val);
-    } catch (_) {}
-  }
+  Future<void> _changeVolume(double val) => _controller.setVolume(val);
 
   Future<void> _shareStation() async {
     final station = _currentStation;
@@ -386,8 +275,8 @@ class _RadioPlayerPageState extends State<RadioPlayerPage>
 
   @override
   Widget build(BuildContext context) {
-    final devicePixelRatio = MediaQuery.of(context).devicePixelRatio;
-    final size = MediaQuery.of(context).size;
+    final devicePixelRatio = MediaQuery.devicePixelRatioOf(context);
+    final size = MediaQuery.sizeOf(context);
     final l10n = context.l10n;
 
     return Scaffold(

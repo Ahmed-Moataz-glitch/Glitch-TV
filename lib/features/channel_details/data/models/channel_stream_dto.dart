@@ -34,12 +34,28 @@ class ChannelStreamDto {
     );
   }
 
+  Map<String, dynamic> toJson() {
+    return {
+      'channel': channel,
+      'feed': feed,
+      'title': title,
+      'url': url,
+      'quality': quality,
+      'label': label,
+      'user_agent': userAgent,
+      'referrer': referrer,
+    };
+  }
+
   static List<ChannelStreamDto> fromJsonList(
     List<dynamic> jsonList, {
     Set<String>? allowedChannelIds,
   }) {
     final Set<String>? normalizedAllowed = allowedChannelIds
         ?.map((id) => id.toLowerCase().trim())
+        .toSet();
+    final Set<String>? allowedPrefixes = normalizedAllowed
+        ?.map((id) => id.split('.').first)
         .toSet();
 
     return jsonList
@@ -56,7 +72,7 @@ class ChannelStreamDto {
           if (channelId == null) return false;
           if (normalizedAllowed.contains(channelId)) return true;
           final prefix = channelId.split('.').first;
-          return normalizedAllowed.any((allowed) => allowed.split('.').first == prefix);
+          return allowedPrefixes!.contains(prefix);
         })
         .map((json) => ChannelStreamDto.fromJson(json))
         .toList();

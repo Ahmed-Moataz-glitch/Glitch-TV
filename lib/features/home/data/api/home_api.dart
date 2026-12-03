@@ -66,18 +66,33 @@ class HomeApi {
         return await _fallbackLogos(allowedSet, 'Failed to fetch logos (${response.statusCode})');
       }
 
-      final text = utf8.decode(response.bodyBytes, allowMalformed: true);
-      final dtos = await Isolate.run(() {
+      final bytes = response.bodyBytes;
+      final result = await Isolate.run(() {
+        final text = utf8.decode(bytes, allowMalformed: true);
         final jsonList = jsonDecode(text) as List<dynamic>;
-        return LogosResponseDto.fromJsonList(jsonList, allowedChannelIds: allowedSet);
+        final lowerAllowed = allowedSet.map((e) => e.toLowerCase()).toSet();
+        final List<dynamic> filteredRaw = [];
+        final List<LogosResponseDto> dtos = [];
+
+        for (final item in jsonList) {
+          if (item is! Map<String, dynamic>) continue;
+          final ch = item['channel'] as String?;
+          if (ch == null) continue;
+          if (!lowerAllowed.contains(ch.toLowerCase())) continue;
+          filteredRaw.add(item);
+          dtos.add(LogosResponseDto.fromJson(item));
+        }
+
+        final compactCache = jsonEncode(filteredRaw);
+        return (dtos: dtos, compactCache: compactCache);
       });
 
-      if (dtos.isNotEmpty) {
-        _memoryLogos = dtos;
-        await ApiCacheService.instance.put(_logosCacheKey, text);
+      if (result.dtos.isNotEmpty) {
+        _memoryLogos = result.dtos;
+        await ApiCacheService.instance.put(_logosCacheKey, result.compactCache);
       }
 
-      return ApiSuccess(dtos);
+      return ApiSuccess(result.dtos);
     } catch (e) {
       return await _fallbackLogos(allowedSet, 'Logos network error: ${e.toString()}');
     }
@@ -136,18 +151,33 @@ class HomeApi {
         return await _fallbackChannels(allowedSet, 'Failed to fetch channels (${response.statusCode})');
       }
 
-      final text = utf8.decode(response.bodyBytes, allowMalformed: true);
-      final dtos = await Isolate.run(() {
+      final bytes = response.bodyBytes;
+      final result = await Isolate.run(() {
+        final text = utf8.decode(bytes, allowMalformed: true);
         final jsonList = jsonDecode(text) as List<dynamic>;
-        return ChannelsResponseDto.fromJsonList(jsonList, allowedChannelIds: allowedSet);
+        final lowerAllowed = allowedSet.map((e) => e.toLowerCase()).toSet();
+        final List<dynamic> filteredRaw = [];
+        final List<ChannelsResponseDto> dtos = [];
+
+        for (final item in jsonList) {
+          if (item is! Map<String, dynamic>) continue;
+          final id = item['id'] as String?;
+          if (id == null) continue;
+          if (!lowerAllowed.contains(id.toLowerCase())) continue;
+          filteredRaw.add(item);
+          dtos.add(ChannelsResponseDto.fromJson(item));
+        }
+
+        final compactCache = jsonEncode(filteredRaw);
+        return (dtos: dtos, compactCache: compactCache);
       });
 
-      if (dtos.isNotEmpty) {
-        _memoryChannels = dtos;
-        await ApiCacheService.instance.put(_channelsCacheKey, text);
+      if (result.dtos.isNotEmpty) {
+        _memoryChannels = result.dtos;
+        await ApiCacheService.instance.put(_channelsCacheKey, result.compactCache);
       }
 
-      return ApiSuccess(dtos);
+      return ApiSuccess(result.dtos);
     } catch (e) {
       return await _fallbackChannels(allowedSet, 'Channels network error: ${e.toString()}');
     }
@@ -212,8 +242,9 @@ class HomeApi {
         return await _fallbackRadio('Failed to fetch radio stations (${response.statusCode})');
       }
 
-      final text = utf8.decode(response.bodyBytes, allowMalformed: true);
-      final dtos = await Isolate.run(() {
+      final bytes = response.bodyBytes;
+      final result = await Isolate.run(() {
+        final text = utf8.decode(bytes, allowMalformed: true);
         final decoded = jsonDecode(text);
         final List<dynamic> jsonList;
         if (decoded is List) {
@@ -223,15 +254,16 @@ class HomeApi {
         } else {
           jsonList = [];
         }
-        return RadioStationDto.fromJsonList(jsonList);
+        final dtos = RadioStationDto.fromJsonList(jsonList);
+        return (dtos: dtos, rawText: text);
       });
 
-      if (dtos.isNotEmpty) {
-        _memoryRadioStations = dtos;
-        await ApiCacheService.instance.put(_radioCacheKey, text);
+      if (result.dtos.isNotEmpty) {
+        _memoryRadioStations = result.dtos;
+        await ApiCacheService.instance.put(_radioCacheKey, result.rawText);
       }
 
-      return ApiSuccess(dtos);
+      return ApiSuccess(result.dtos);
     } catch (e) {
       return await _fallbackRadio('Radio stations network error: ${e.toString()}');
     }
@@ -306,8 +338,9 @@ class HomeApi {
         return await _fallbackPodcasts('Failed to fetch podcasts (${response.statusCode})');
       }
 
-      final text = utf8.decode(response.bodyBytes, allowMalformed: true);
-      final dtos = await Isolate.run(() {
+      final bytes = response.bodyBytes;
+      final result = await Isolate.run(() {
+        final text = utf8.decode(bytes, allowMalformed: true);
         final decoded = jsonDecode(text);
         final List<dynamic> jsonList;
         if (decoded is Map<String, dynamic>) {
@@ -317,15 +350,16 @@ class HomeApi {
         } else {
           jsonList = [];
         }
-        return PodcastDto.fromJsonList(jsonList);
+        final dtos = PodcastDto.fromJsonList(jsonList);
+        return (dtos: dtos, rawText: text);
       });
 
-      if (dtos.isNotEmpty) {
-        _memoryPodcasts = dtos;
-        await ApiCacheService.instance.put(_podcastsCacheKey, text);
+      if (result.dtos.isNotEmpty) {
+        _memoryPodcasts = result.dtos;
+        await ApiCacheService.instance.put(_podcastsCacheKey, result.rawText);
       }
 
-      return ApiSuccess(dtos);
+      return ApiSuccess(result.dtos);
     } catch (e) {
       return await _fallbackPodcasts('Podcasts network error: ${e.toString()}');
     }

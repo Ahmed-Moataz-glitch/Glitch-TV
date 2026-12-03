@@ -30,96 +30,90 @@ class _PodcastEpisodeCardState extends State<PodcastEpisodeCard> {
         ? 'E${ep.episodeNumber}'
         : '#${widget.index + 1}';
 
-    return Container(
-      margin: EdgeInsets.only(bottom: 12.h),
-      decoration: BoxDecoration(
-        color: context.cardBg,
-        borderRadius: BorderRadius.circular(16.r),
-        border: Border.all(
-          color: context.isDark
-              ? Colors.white.withValues(alpha: 0.08)
-              : Colors.black.withValues(alpha: 0.06),
-        ),
-      ),
-      child: Material(
-        color: Colors.transparent,
-        borderRadius: BorderRadius.circular(16.r),
-        child: InkWell(
-          splashFactory: NoSplash.splashFactory,
-          onTap: widget.onTap,
+    return RepaintBoundary(
+      child: Container(
+        margin: EdgeInsets.only(bottom: 12.h),
+        decoration: BoxDecoration(
+          color: context.cardBg,
           borderRadius: BorderRadius.circular(16.r),
-          child: Padding(
-            padding: EdgeInsets.all(14.r),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    // Episode Number Badge
-                    Container(
-                      padding: EdgeInsets.symmetric(
-                        horizontal: 8.w,
-                        vertical: 4.h,
-                      ),
-                      decoration: BoxDecoration(
-                        color: AppColors.primary.withAlpha(
-                          context.isDark ? 30 : 20,
+          border: Border.all(
+            color: context.isDark
+                ? Colors.white.withValues(alpha: 0.08)
+                : Colors.black.withValues(alpha: 0.06),
+          ),
+        ),
+        child: Material(
+          color: Colors.transparent,
+          borderRadius: BorderRadius.circular(16.r),
+          child: InkWell(
+            splashFactory: NoSplash.splashFactory,
+            onTap: widget.onTap,
+            borderRadius: BorderRadius.circular(16.r),
+            child: Padding(
+              padding: EdgeInsets.all(14.r),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      // Episode Number Badge
+                      Container(
+                        padding: EdgeInsets.symmetric(
+                          horizontal: 8.w,
+                          vertical: 4.h,
                         ),
-                        borderRadius: BorderRadius.circular(8.r),
-                        border: Border.all(
-                          color: AppColors.primaryLight.withAlpha(50),
-                        ),
-                      ),
-                      child: Text(
-                        epNum,
-                        style: const TextStyle(
-                          color: AppColors.primary,
-                          fontSize: 11,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                    ),
-                    SizedBox(width: 10.w),
-
-                    // Episode Title
-                    Expanded(
-                      child: Text(
-                        ep.title,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: context.textPrimary,
-                          fontSize: 15.sp,
-                          fontWeight: FontWeight.w800,
-                          height: 1.25,
-                        ),
-                      ),
-                    ),
-                    SizedBox(width: 8.w),
-
-                    // Play Icon Button
-                    Container(
-                      padding: EdgeInsets.all(8.r),
-                      decoration: BoxDecoration(
-                        color: AppColors.primary,
-                        shape: BoxShape.circle,
-                        boxShadow: [
-                          BoxShadow(
-                            color: AppColors.primary.withAlpha(80),
-                            blurRadius: 8,
-                            offset: const Offset(0, 2),
+                        decoration: BoxDecoration(
+                          color: AppColors.primary.withAlpha(
+                            context.isDark ? 30 : 20,
                           ),
-                        ],
+                          borderRadius: BorderRadius.circular(8.r),
+                          border: Border.all(
+                            color: AppColors.primaryLight.withAlpha(50),
+                          ),
+                        ),
+                        child: Text(
+                          epNum,
+                          style: const TextStyle(
+                            color: AppColors.primary,
+                            fontSize: 11,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
                       ),
-                      child: Icon(
-                        Icons.play_arrow_rounded,
-                        color: Colors.white,
-                        size: 20.sp,
+                      SizedBox(width: 10.w),
+
+                      // Episode Title
+                      Expanded(
+                        child: Text(
+                          ep.title,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: context.textPrimary,
+                            fontSize: 15.sp,
+                            fontWeight: FontWeight.w800,
+                            height: 1.25,
+                          ),
+                        ),
                       ),
-                    ),
-                  ],
-                ),
+                      SizedBox(width: 8.w),
+
+                      // Play Icon Button
+                      Container(
+                        padding: EdgeInsets.all(8.r),
+                        decoration: const BoxDecoration(
+                          color: AppColors.primary,
+                          shape: BoxShape.circle,
+                        ),
+                        child: Icon(
+                          Icons.play_arrow_rounded,
+                          color: Colors.white,
+                          size: 20.sp,
+                        ),
+                      ),
+                    ],
+                  ),
 
                 // Description preview
                 if (ep.description.isNotEmpty) ...[
@@ -217,6 +211,7 @@ class _PodcastEpisodeCardState extends State<PodcastEpisodeCard> {
           ),
         ),
       ),
+    ),
     );
   }
 }

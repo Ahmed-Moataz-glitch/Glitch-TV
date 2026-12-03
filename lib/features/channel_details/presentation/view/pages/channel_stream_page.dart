@@ -4,6 +4,7 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
+import 'package:glitch_tv/core/services/radio_audio_controller.dart';
 import 'package:glitch_tv/core/utils/app_colors.dart';
 import 'package:glitch_tv/core/utils/app_router.dart';
 import 'package:glitch_tv/core/utils/app_theme.dart';
@@ -37,8 +38,13 @@ class _ChannelStreamPageState extends State<ChannelStreamPage>
     with WidgetsBindingObserver {
   late final ChannelStreamCubit _cubit;
   BetterPlayerController? _betterPlayerController;
+  ChannelStreamEntity? _activeStream;
+  BetterPlayerDataSource? _activeDataSource;
   String? _activeStreamUrl;
   bool _hasStreamError = false;
+  bool _wasStreamPaused = false;
+  bool _isSyncingToLive = false;
+  DateTime? _lastFullscreenTransitionAt;
   int _retryCount = 0;
   Timer? _reconnectTimer;
   Timer? _playbackWatchdogTimer;
@@ -76,12 +82,21 @@ class _ChannelStreamPageState extends State<ChannelStreamPage>
         state == AppLifecycleState.inactive ||
         state == AppLifecycleState.detached) {
       try {
+        if (_betterPlayerController?.isPlaying() == true) {
+          _wasStreamPaused = true;
+        }
         _betterPlayerController?.pause();
       } catch (_) {}
     } else if (state == AppLifecycleState.resumed) {
       try {
-        if (!_hasStreamError && _betterPlayerController != null) {
-          _betterPlayerController?.play();
+        final controller = _betterPlayerController;
+        final stream = _activeStream;
+        if (!_hasStreamError && controller != null) {
+          if (_wasStreamPaused && stream != null) {
+            _resyncToLiveEdge(controller, stream);
+          } else {
+            controller.play();
+          }
         }
       } catch (_) {}
     }
@@ -97,7 +112,12 @@ class _ChannelStreamPageState extends State<ChannelStreamPage>
 
     final controller = _betterPlayerController;
     _betterPlayerController = null;
+    _activeStream = null;
+    _activeDataSource = null;
     _activeStreamUrl = null;
+    _wasStreamPaused = false;
+    _isSyncingToLive = false;
+    _lastFullscreenTransitionAt = null;
 
     if (controller != null) {
       if (controller.isFullScreen == true) {
@@ -268,6 +288,66 @@ class _ChannelStreamPageState extends State<ChannelStreamPage>
     _cubit.selectStream(nextStream);
   }
 
+  void _startPlaybackWatchdog(ChannelStreamEntity stream) {
+    final streamUrl = stream.url.trim();
+    _playbackWatchdogTimer?.cancel();
+    // Start 14-second watchdog to prevent infinite loading spinners on dead/hanging streams
+    _playbackWatchdogTimer = Timer(const Duration(seconds: 14), () {
+      if (_isDisposed || !mounted) return;
+      if (!_hasStreamError && !_wasStreamPaused) {
+        debugPrint('Playback watchdog triggered for stream: $streamUrl');
+        final successState = _cubit.state is ChannelStreamSuccess
+            ? _cubit.state as ChannelStreamSuccess
+            : null;
+        final hasMultipleFeeds =
+            successState != null && successState.streams.length > 1;
+
+        if (hasMultipleFeeds) {
+          _trySwitchToNextFeed(showToast: true);
+        } else {
+          _disposeCurrentPlayer();
+          if (mounted) {
+            setState(() {
+              _hasStreamError = true;
+            });
+          }
+        }
+      }
+    });
+  }
+
+  Future<void> _resyncToLiveEdge(
+    BetterPlayerController controller,
+    ChannelStreamEntity stream,
+  ) async {
+    if (_isDisposed ||
+        _isSyncingToLive ||
+        _betterPlayerController != controller) {
+      return;
+    }
+    final dataSource = _activeDataSource ?? controller.betterPlayerDataSource;
+    if (dataSource == null) return;
+
+    _isSyncingToLive = true;
+    _wasStreamPaused = false;
+    _bufferingWatchdogTimer?.cancel();
+    _bufferingWatchdogTimer = null;
+    _startPlaybackWatchdog(stream);
+
+    try {
+      await controller.pause();
+      if (_isDisposed || _betterPlayerController != controller) return;
+      await controller.setupDataSource(dataSource);
+    } catch (e) {
+      debugPrint('Error syncing live stream: $e');
+      if (!_isDisposed && mounted && _betterPlayerController == controller) {
+        _setupPlayer(stream, isRetry: true);
+      }
+    } finally {
+      _isSyncingToLive = false;
+    }
+  }
+
   Future<void> _setupPlayer(
     ChannelStreamEntity stream, {
     bool isRetry = false,
@@ -284,12 +364,14 @@ class _ChannelStreamPageState extends State<ChannelStreamPage>
     }
 
     try {
+      unawaited(RadioAudioController.instance.stopRadio(includeExternal: true));
       _reconnectTimer?.cancel();
       _reconnectTimer = null;
       _playbackWatchdogTimer?.cancel();
       _bufferingWatchdogTimer?.cancel();
 
       _disposeCurrentPlayer();
+      _activeStream = stream;
       _activeStreamUrl = streamUrl;
 
       if (mounted) {
@@ -298,29 +380,7 @@ class _ChannelStreamPageState extends State<ChannelStreamPage>
         });
       }
 
-      // Start 14-second watchdog to prevent infinite loading spinners on dead/hanging streams
-      _playbackWatchdogTimer = Timer(const Duration(seconds: 14), () {
-        if (_isDisposed || !mounted) return;
-        if (!_hasStreamError) {
-          debugPrint('Playback watchdog triggered for stream: $streamUrl');
-          final successState = _cubit.state is ChannelStreamSuccess
-              ? _cubit.state as ChannelStreamSuccess
-              : null;
-          final hasMultipleFeeds =
-              successState != null && successState.streams.length > 1;
-
-          if (hasMultipleFeeds) {
-            _trySwitchToNextFeed(showToast: true);
-          } else {
-            _disposeCurrentPlayer();
-            if (mounted) {
-              setState(() {
-                _hasStreamError = true;
-              });
-            }
-          }
-        }
-      });
+      _startPlaybackWatchdog(stream);
 
       final betterPlayerConfiguration = BetterPlayerConfiguration(
         aspectRatio: 16 / 9,
@@ -411,6 +471,8 @@ class _ChannelStreamPageState extends State<ChannelStreamPage>
         ),
       );
 
+      _activeDataSource = betterPlayerDataSource;
+
       final controller = BetterPlayerController(
         betterPlayerConfiguration,
         betterPlayerDataSource: betterPlayerDataSource,
@@ -420,12 +482,16 @@ class _ChannelStreamPageState extends State<ChannelStreamPage>
         if (_isDisposed) return;
         final type = event.betterPlayerEventType;
 
-        if (type == BetterPlayerEventType.initialized) {
+        if (type == BetterPlayerEventType.openFullscreen ||
+            type == BetterPlayerEventType.hideFullscreen) {
+          _lastFullscreenTransitionAt = DateTime.now();
+        } else if (type == BetterPlayerEventType.initialized) {
           _playbackWatchdogTimer?.cancel();
           _playbackWatchdogTimer = null;
           _bufferingWatchdogTimer?.cancel();
           _bufferingWatchdogTimer = null;
           _retryCount = 0;
+          _wasStreamPaused = false;
           try {
             controller.play();
           } catch (_) {}
@@ -434,7 +500,20 @@ class _ChannelStreamPageState extends State<ChannelStreamPage>
               _hasStreamError = false;
             });
           }
+        } else if (type == BetterPlayerEventType.pause) {
+          final inFullscreenTransition = _lastFullscreenTransitionAt != null &&
+              DateTime.now().difference(_lastFullscreenTransitionAt!) <
+                  const Duration(milliseconds: 500);
+          if (!_isSyncingToLive && !inFullscreenTransition) {
+            _wasStreamPaused = true;
+          }
+          _bufferingWatchdogTimer?.cancel();
+          _bufferingWatchdogTimer = null;
         } else if (type == BetterPlayerEventType.play) {
+          if (_wasStreamPaused && !_isSyncingToLive) {
+            _resyncToLiveEdge(controller, stream);
+            return;
+          }
           _playbackWatchdogTimer?.cancel();
           _playbackWatchdogTimer = null;
           _bufferingWatchdogTimer?.cancel();
@@ -445,9 +524,10 @@ class _ChannelStreamPageState extends State<ChannelStreamPage>
             });
           }
         } else if (type == BetterPlayerEventType.bufferingStart) {
+          if (_wasStreamPaused) return;
           _bufferingWatchdogTimer?.cancel();
           _bufferingWatchdogTimer = Timer(const Duration(seconds: 12), () {
-            if (_isDisposed || !mounted) return;
+            if (_isDisposed || !mounted || _wasStreamPaused) return;
             debugPrint('Buffering watchdog triggered for stream: $streamUrl');
             final successState = _cubit.state is ChannelStreamSuccess
                 ? _cubit.state as ChannelStreamSuccess
@@ -469,6 +549,7 @@ class _ChannelStreamPageState extends State<ChannelStreamPage>
           _bufferingWatchdogTimer?.cancel();
           _bufferingWatchdogTimer = null;
         } else if (type == BetterPlayerEventType.exception) {
+          _isSyncingToLive = false;
           _playbackWatchdogTimer?.cancel();
           _playbackWatchdogTimer = null;
           _bufferingWatchdogTimer?.cancel();
@@ -616,7 +697,7 @@ class _ChannelStreamPageState extends State<ChannelStreamPage>
 
   @override
   Widget build(BuildContext context) {
-    final devicePixelRatio = MediaQuery.of(context).devicePixelRatio;
+    final devicePixelRatio = MediaQuery.devicePixelRatioOf(context);
     final channel = widget.channelItem.channel;
     final logoUrl = widget.channelItem.logoUrl;
     final l10n = context.l10n;

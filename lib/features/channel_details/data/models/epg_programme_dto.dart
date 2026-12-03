@@ -36,6 +36,26 @@ class EpgProgrammeDto {
     );
   }
 
+  factory EpgProgrammeDto.fromJson(Map<String, dynamic> json) {
+    return EpgProgrammeDto(
+      channel: (json['channel'] as String?) ?? '',
+      start: (json['start'] as String?) ?? '',
+      stop: (json['stop'] as String?) ?? '',
+      title: (json['title'] as String?) ?? '',
+      subTitle: (json['subTitle'] as String?) ?? '',
+      desc: (json['desc'] as String?) ?? '',
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+    'channel': channel,
+    'start': start,
+    'stop': stop,
+    'title': title,
+    'subTitle': subTitle,
+    'desc': desc,
+  };
+
   EpgProgrammeEntity toEntity() {
     return EpgProgrammeEntity(
       channelId: channel,

@@ -11,6 +11,7 @@ class FavoritesCubit extends Cubit<FavoritesState> {
   final ToggleFavoriteChannelUseCase toggleFavoriteChannelUseCase;
 
   List<ChannelItemEntity> _allFavorites = [];
+  Set<String> _favoriteIds = {};
   String _selectedCategory = 'All';
   String _searchQuery = '';
   Timer? _searchDebounce;
@@ -28,11 +29,18 @@ class FavoritesCubit extends Cubit<FavoritesState> {
     return super.close();
   }
 
+  void _rebuildFavoriteIds() {
+    _favoriteIds = _allFavorites
+        .map((item) => item.channel.id.toLowerCase().trim())
+        .toSet();
+  }
+
   Future<void> loadFavorites() async {
     emit(FavoritesLoading());
     try {
       final channels = await getFavoriteChannelsUseCase.call();
       _allFavorites = channels;
+      _rebuildFavoriteIds();
       _applyFilters();
     } catch (e) {
       emit(FavoritesError('Failed to load favorites: ${e.toString()}'));
@@ -40,8 +48,7 @@ class FavoritesCubit extends Cubit<FavoritesState> {
   }
 
   bool isChannelFavorite(String channelId) {
-    final lowerId = channelId.toLowerCase().trim();
-    return _allFavorites.any((item) => item.channel.id.toLowerCase().trim() == lowerId);
+    return _favoriteIds.contains(channelId.toLowerCase().trim());
   }
 
   Future<bool> toggleFavorite(ChannelItemEntity channel) async {
@@ -49,11 +56,14 @@ class FavoritesCubit extends Cubit<FavoritesState> {
       final isNowFav = await toggleFavoriteChannelUseCase.call(channel);
       final lowerId = channel.channel.id.toLowerCase().trim();
       if (isNowFav) {
-        if (!_allFavorites.any((item) => item.channel.id.toLowerCase().trim() == lowerId)) {
+        if (_favoriteIds.add(lowerId)) {
           _allFavorites.add(channel);
         }
       } else {
-        _allFavorites.removeWhere((item) => item.channel.id.toLowerCase().trim() == lowerId);
+        _favoriteIds.remove(lowerId);
+        _allFavorites.removeWhere(
+          (item) => item.channel.id.toLowerCase().trim() == lowerId,
+        );
       }
       _applyFilters();
       return isNowFav;

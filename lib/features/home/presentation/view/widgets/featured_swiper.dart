@@ -7,7 +7,6 @@ import 'package:glitch_tv/core/utils/app_router.dart';
 import 'package:glitch_tv/core/utils/app_theme.dart';
 import 'package:glitch_tv/features/home/domain/entities/channel_item_entity.dart';
 import 'package:go_router/go_router.dart';
-import 'package:shimmer/shimmer.dart';
 
 class FeaturedSwiper extends StatefulWidget {
   final List<ChannelItemEntity> items;
@@ -35,7 +34,7 @@ class _FeaturedSwiperState extends State<FeaturedSwiper> {
 
   @override
   Widget build(BuildContext context) {
-    final devicePixelRatio = MediaQuery.of(context).devicePixelRatio;
+    final devicePixelRatio = MediaQuery.devicePixelRatioOf(context);
     if (widget.items.isEmpty) return const SizedBox.shrink();
     final l10n = context.l10n;
 
@@ -112,17 +111,17 @@ class _FeaturedSwiperState extends State<FeaturedSwiper> {
                                             .toInt(),
                                         memCacheHeight: (100 * devicePixelRatio)
                                             .toInt(),
+                                        maxWidthDiskCache: 250,
+                                        maxHeightDiskCache: 250,
+                                        fadeInDuration: const Duration(milliseconds: 120),
+                                        fadeOutDuration: const Duration(milliseconds: 80),
                                         fit: BoxFit.contain,
                                         alignment: Alignment.center,
-                                        placeholder: (context, url) =>
-                                            Shimmer.fromColors(
-                                              baseColor: context.cardBg,
-                                              highlightColor: AppColors.primary
-                                                  .withAlpha(40),
-                                              child: Container(
-                                                color: context.cardBg,
-                                              ),
-                                            ),
+                                        placeholder: (context, url) => Icon(
+                                          Icons.tv,
+                                          size: 36.sp,
+                                          color: Colors.white54,
+                                        ),
                                         errorWidget: (context, url, error) => Icon(
                                           Icons.tv,
                                           size: 40.sp,

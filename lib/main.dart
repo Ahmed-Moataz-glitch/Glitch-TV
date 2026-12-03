@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
+import 'package:glitch_tv/core/utils/app_colors.dart';
 import 'package:glitch_tv/core/utils/app_constants.dart';
 import 'package:glitch_tv/core/utils/app_router.dart';
 import 'package:glitch_tv/core/utils/app_theme.dart';
@@ -34,9 +35,11 @@ void main() async {
   await JustAudioBackground.init(
     androidNotificationChannelId: 'com.example.glitch_tv.channel.audio',
     androidNotificationChannelName: 'Glitch TV Radio Playback',
-    androidNotificationOngoing: true,
-    androidStopForegroundOnPause: true,
-    androidNotificationIcon: 'mipmap/ic_launcher',
+    androidNotificationOngoing: false,
+    androidStopForegroundOnPause: false,
+    androidNotificationIcon: 'drawable/ic_notification',
+    notificationColor: AppColors.primary,
+    preloadArtwork: true,
   );
   await Hive.initFlutter();
   AppRouter.initializeRouter();

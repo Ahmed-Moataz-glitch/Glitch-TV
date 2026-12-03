@@ -1,3 +1,4 @@
+import 'dart:isolate';
 import 'package:glitch_tv/core/utils/api_result.dart';
 import 'package:glitch_tv/features/home/data/api/home_api.dart';
 import 'package:glitch_tv/features/home/data/models/channels_response_dto.dart';
@@ -14,12 +15,43 @@ class HomeDataSourceImpl extends HomeDataSource {
   final HomeApi _homeApi;
   HomeDataSourceImpl(this._homeApi);
 
+  static List<ChannelsResponseEntity> _mapChannels(List<ChannelsResponseDto> dtos) =>
+      dtos.map((e) => e.toEntity()).toList();
+
+  static List<LogosResponseEntity> _mapLogos(List<LogosResponseDto> dtos) =>
+      dtos.map((e) => e.toEntity()).toList();
+
+  static List<RadioStationEntity> _mapRadios(List<RadioStationDto> dtos) =>
+      dtos.map((e) => e.toEntity()).toList();
+
+  static List<PodcastEntity> _mapPodcasts(List<PodcastDto> dtos) =>
+      dtos.map((e) => e.toEntity()).toList();
+
+  static Future<List<ChannelsResponseEntity>> _mapChannelsInIsolate(
+    List<ChannelsResponseDto> dtos,
+  ) => Isolate.run(() => _mapChannels(dtos));
+
+  static Future<List<LogosResponseEntity>> _mapLogosInIsolate(
+    List<LogosResponseDto> dtos,
+  ) => Isolate.run(() => _mapLogos(dtos));
+
+  static Future<List<RadioStationEntity>> _mapRadiosInIsolate(
+    List<RadioStationDto> dtos,
+  ) => Isolate.run(() => _mapRadios(dtos));
+
+  static Future<List<PodcastEntity>> _mapPodcastsInIsolate(
+    List<PodcastDto> dtos,
+  ) => Isolate.run(() => _mapPodcasts(dtos));
+
   @override
   Future<ApiResult<List<ChannelsResponseEntity>>> fetchChannels({bool forceRefresh = false}) async {
     final result = await _homeApi.fetchChannels(forceRefresh: forceRefresh);
-    switch(result) {
+    switch (result) {
       case ApiSuccess<List<ChannelsResponseDto>>():
-        final entities = result.data?.map((e) => e.toEntity()).toList() ?? [];
+        final dtos = result.data ?? const [];
+        final entities = dtos.length >= 50
+            ? await _mapChannelsInIsolate(dtos)
+            : _mapChannels(dtos);
         return ApiSuccess<List<ChannelsResponseEntity>>(entities);
       case ApiError<List<ChannelsResponseDto>>():
         return ApiError<List<ChannelsResponseEntity>>(result.message);
@@ -29,9 +61,12 @@ class HomeDataSourceImpl extends HomeDataSource {
   @override
   Future<ApiResult<List<LogosResponseEntity>>> fetchLogos({bool forceRefresh = false}) async {
     final result = await _homeApi.fetchLogos(forceRefresh: forceRefresh);
-    switch(result) {
+    switch (result) {
       case ApiSuccess<List<LogosResponseDto>>():
-        final entities = result.data?.map((e) => e.toEntity()).toList() ?? [];
+        final dtos = result.data ?? const [];
+        final entities = dtos.length >= 50
+            ? await _mapLogosInIsolate(dtos)
+            : _mapLogos(dtos);
         return ApiSuccess<List<LogosResponseEntity>>(entities);
       case ApiError<List<LogosResponseDto>>():
         return ApiError<List<LogosResponseEntity>>(result.message);
@@ -43,7 +78,10 @@ class HomeDataSourceImpl extends HomeDataSource {
     final result = await _homeApi.fetchRadioStations(forceRefresh: forceRefresh);
     switch (result) {
       case ApiSuccess<List<RadioStationDto>>():
-        final entities = result.data?.map((e) => e.toEntity()).toList() ?? [];
+        final dtos = result.data ?? const [];
+        final entities = dtos.length >= 50
+            ? await _mapRadiosInIsolate(dtos)
+            : _mapRadios(dtos);
         return ApiSuccess<List<RadioStationEntity>>(entities);
       case ApiError<List<RadioStationDto>>():
         return ApiError<List<RadioStationEntity>>(result.message);
@@ -55,7 +93,10 @@ class HomeDataSourceImpl extends HomeDataSource {
     final result = await _homeApi.fetchPodcasts(forceRefresh: forceRefresh);
     switch (result) {
       case ApiSuccess<List<PodcastDto>>():
-        final entities = result.data?.map((e) => e.toEntity()).toList() ?? [];
+        final dtos = result.data ?? const [];
+        final entities = dtos.length >= 50
+            ? await _mapPodcastsInIsolate(dtos)
+            : _mapPodcasts(dtos);
         return ApiSuccess<List<PodcastEntity>>(entities);
       case ApiError<List<PodcastDto>>():
         return ApiError<List<PodcastEntity>>(result.message);

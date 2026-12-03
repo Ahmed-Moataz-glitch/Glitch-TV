@@ -45,13 +45,12 @@ class _DownloadsPageState extends State<DownloadsPage> {
       _isLoading = true;
     });
 
-    final episodes = await _downloadService.getDownloadedEpisodes();
-    final sizeStr = await _downloadService.getTotalDownloadedSizeFormatted();
+    final result = await _downloadService.getDownloadedEpisodesWithTotalSize();
 
     if (mounted) {
       setState(() {
-        _allDownloads = episodes;
-        _totalSize = sizeStr;
+        _allDownloads = result.episodes;
+        _totalSize = result.totalSizeFormatted;
         _isLoading = false;
       });
     }
@@ -252,72 +251,93 @@ class _DownloadsPageState extends State<DownloadsPage> {
                     onRefresh: _loadDownloads,
                     color: AppColors.primary,
                     backgroundColor: context.cardBg,
-                    child: ListView(
-                      padding: EdgeInsets.symmetric(
-                        horizontal: 16.w,
-                        vertical: 8.h,
+                    child: CustomScrollView(
+                      cacheExtent: 500,
+                      physics: const AlwaysScrollableScrollPhysics(
+                        parent: BouncingScrollPhysics(),
                       ),
-                      children: [
-                        // Storage & Episodes Count Summary Card
-                        _buildSummaryCard(),
-                        SizedBox(height: 14.h),
+                      slivers: [
+                        SliverPadding(
+                          padding: EdgeInsets.symmetric(
+                            horizontal: 16.w,
+                            vertical: 8.h,
+                          ),
+                          sliver: SliverToBoxAdapter(
+                            child: Column(
+                              children: [
+                                // Storage & Episodes Count Summary Card
+                                _buildSummaryCard(),
+                                SizedBox(height: 14.h),
 
-                        // Search Field if more than 2 downloads
-                        if (_allDownloads.length > 2) ...[
-                          _buildSearchField(),
-                          SizedBox(height: 14.h),
-                        ],
+                                // Search Field if more than 2 downloads
+                                if (_allDownloads.length > 2) ...[
+                                  _buildSearchField(),
+                                  SizedBox(height: 14.h),
+                                ],
 
-                        // Section Title
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            Text(
-                              l10n?.downloadedEpisodes ?? 'Downloaded Episodes',
-                              style: TextStyle(
-                                color: context.textPrimary,
-                                fontSize: 16.sp,
-                                fontWeight: FontWeight.bold,
-                              ),
-                            ),
-                            Container(
-                              padding: EdgeInsets.symmetric(
-                                horizontal: 8.w,
-                                vertical: 2.h,
-                              ),
-                              decoration: BoxDecoration(
-                                color: AppColors.primary.withAlpha(25),
-                                borderRadius: BorderRadius.circular(10.r),
-                              ),
-                              child: Text(
-                                '${downloads.length}',
-                                style: const TextStyle(
-                                  color: AppColors.primary,
-                                  fontWeight: FontWeight.bold,
-                                  fontSize: 12,
+                                // Section Title
+                                Row(
+                                  mainAxisAlignment:
+                                      MainAxisAlignment.spaceBetween,
+                                  children: [
+                                    Text(
+                                      l10n?.downloadedEpisodes ??
+                                          'Downloaded Episodes',
+                                      style: TextStyle(
+                                        color: context.textPrimary,
+                                        fontSize: 16.sp,
+                                        fontWeight: FontWeight.bold,
+                                      ),
+                                    ),
+                                    Container(
+                                      padding: EdgeInsets.symmetric(
+                                        horizontal: 8.w,
+                                        vertical: 2.h,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: AppColors.primary.withAlpha(25),
+                                        borderRadius: BorderRadius.circular(10.r),
+                                      ),
+                                      child: Text(
+                                        '${downloads.length}',
+                                        style: const TextStyle(
+                                          color: AppColors.primary,
+                                          fontWeight: FontWeight.bold,
+                                          fontSize: 12,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
                                 ),
-                              ),
+                                SizedBox(height: 2.h),
+                              ],
                             ),
-                          ],
+                          ),
                         ),
-                        SizedBox(height: 10.h),
-
                         if (downloads.isEmpty)
-                          Padding(
-                            padding: EdgeInsets.symmetric(vertical: 40.h),
-                            child: Center(
-                              child: Text(
-                                l10n?.noResultsFound ?? 'No matching downloads',
-                                style: TextStyle(
-                                  color: context.textSecondary,
-                                  fontSize: 14.sp,
+                          SliverToBoxAdapter(
+                            child: Padding(
+                              padding: EdgeInsets.symmetric(vertical: 40.h),
+                              child: Center(
+                                child: Text(
+                                  l10n?.noResultsFound ??
+                                      'No matching downloads',
+                                  style: TextStyle(
+                                    color: context.textSecondary,
+                                    fontSize: 14.sp,
+                                  ),
                                 ),
                               ),
                             ),
                           )
                         else
-                          ...downloads.map(
-                            (episode) => _buildDownloadCard(episode),
+                          SliverPadding(
+                            padding: EdgeInsets.fromLTRB(16.w, 0, 16.w, 16.h),
+                            sliver: SliverList.builder(
+                              itemCount: downloads.length,
+                              itemBuilder: (context, index) =>
+                                  _buildDownloadCard(downloads[index]),
+                            ),
                           ),
                       ],
                     ),
@@ -456,8 +476,9 @@ class _DownloadsPageState extends State<DownloadsPage> {
   }
 
   Widget _buildDownloadCard(DownloadedEpisodeDto episode) {
-    return Container(
-      margin: EdgeInsets.only(bottom: 12.h),
+    return RepaintBoundary(
+      child: Container(
+        margin: EdgeInsets.only(bottom: 12.h),
       decoration: BoxDecoration(
         color: context.cardBg,
         borderRadius: BorderRadius.circular(16.r),
@@ -494,6 +515,10 @@ class _DownloadsPageState extends State<DownloadsPage> {
                             fit: BoxFit.cover,
                             memCacheWidth: 160,
                             memCacheHeight: 160,
+                            maxWidthDiskCache: 180,
+                            maxHeightDiskCache: 180,
+                            fadeInDuration: const Duration(milliseconds: 120),
+                            fadeOutDuration: const Duration(milliseconds: 80),
                             errorWidget: (_, __, ___) => Icon(
                               Icons.podcasts_rounded,
                               color: AppColors.primaryLight,
@@ -614,6 +639,7 @@ class _DownloadsPageState extends State<DownloadsPage> {
           ),
         ),
       ),
+    ),
     );
   }
 

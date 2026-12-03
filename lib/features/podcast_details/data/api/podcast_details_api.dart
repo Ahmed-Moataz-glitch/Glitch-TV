@@ -36,16 +36,24 @@ class PodcastDetailsApi {
     final key = _cacheKey(cleanUrl);
 
     if (!forceRefresh) {
-      final cachedXml = await ApiCacheService.instance.get(key, maxAge: _episodesTtl);
-      if (cachedXml != null && cachedXml.isNotEmpty) {
+      final cached = await ApiCacheService.instance.get(key, maxAge: _episodesTtl);
+      if (cached != null && cached.isNotEmpty) {
         try {
           final dtos = await Isolate.run(() {
-            final clean = _sanitizeXml(cachedXml);
-            final document = XmlDocument.parse(clean);
-            return PodcastEpisodeDto.fromXmlDocument(
-              document,
-              fallbackArtwork: fallbackArtwork,
-            );
+            if (cached.trim().startsWith('[')) {
+              final jsonList = jsonDecode(cached) as List<dynamic>;
+              return jsonList
+                  .whereType<Map<String, dynamic>>()
+                  .map((e) => PodcastEpisodeDto.fromJson(e))
+                  .toList();
+            } else {
+              final clean = _sanitizeXml(cached);
+              final document = XmlDocument.parse(clean);
+              return PodcastEpisodeDto.fromXmlDocument(
+                document,
+                fallbackArtwork: fallbackArtwork,
+              );
+            }
           });
           if (dtos.isNotEmpty) {
             _cache[cleanUrl] = dtos;
@@ -69,26 +77,25 @@ class PodcastDetailsApi {
         return await _fallbackEpisodes(cleanUrl, key, fallbackArtwork, 'Failed to fetch podcast feed (${response.statusCode})');
       }
 
-      final responseBody = utf8.decode(
-        response.bodyBytes,
-        allowMalformed: true,
-      );
-
-      final dtos = await Isolate.run(() {
-        final cleanXml = _sanitizeXml(responseBody);
+      final bytes = response.bodyBytes;
+      final result = await Isolate.run(() {
+        final text = utf8.decode(bytes, allowMalformed: true);
+        final cleanXml = _sanitizeXml(text);
         final document = XmlDocument.parse(cleanXml);
-        return PodcastEpisodeDto.fromXmlDocument(
+        final dtos = PodcastEpisodeDto.fromXmlDocument(
           document,
           fallbackArtwork: fallbackArtwork,
         );
+        final compactCache = jsonEncode(dtos.map((e) => e.toJson()).toList());
+        return (dtos: dtos, compactCache: compactCache);
       });
 
-      if (dtos.isNotEmpty) {
-        _cache[cleanUrl] = dtos;
-        await ApiCacheService.instance.put(key, responseBody);
+      if (result.dtos.isNotEmpty) {
+        _cache[cleanUrl] = result.dtos;
+        await ApiCacheService.instance.put(key, result.compactCache);
       }
 
-      return ApiSuccess(dtos);
+      return ApiSuccess(result.dtos);
     } catch (e) {
       return await _fallbackEpisodes(cleanUrl, key, fallbackArtwork, 'Failed to load episodes: ${e.toString()}');
     }
@@ -107,12 +114,20 @@ class PodcastDetailsApi {
     if (fallback != null && fallback.isNotEmpty) {
       try {
         final dtos = await Isolate.run(() {
-          final cleanXml = _sanitizeXml(fallback);
-          final document = XmlDocument.parse(cleanXml);
-          return PodcastEpisodeDto.fromXmlDocument(
-            document,
-            fallbackArtwork: fallbackArtwork,
-          );
+          if (fallback.trim().startsWith('[')) {
+            final jsonList = jsonDecode(fallback) as List<dynamic>;
+            return jsonList
+                .whereType<Map<String, dynamic>>()
+                .map((e) => PodcastEpisodeDto.fromJson(e))
+                .toList();
+          } else {
+            final cleanXml = _sanitizeXml(fallback);
+            final document = XmlDocument.parse(cleanXml);
+            return PodcastEpisodeDto.fromXmlDocument(
+              document,
+              fallbackArtwork: fallbackArtwork,
+            );
+          }
         });
         if (dtos.isNotEmpty) {
           _cache[feedUrl] = dtos;

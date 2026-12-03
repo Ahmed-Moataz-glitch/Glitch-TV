@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:glitch_tv/features/downloads/data/models/downloaded_episode_dto.dart';
@@ -15,6 +16,10 @@ class PodcastDownloadService {
   PodcastDownloadService._internal();
 
   static const String _boxName = 'downloaded_podcasts_box';
+
+  static final RegExp _invalidFileCharsRegex =
+      RegExp(r'[\\/:*?"<>|\x00-\x1F]');
+  static final RegExp _multiSpaceRegex = RegExp(r'\s+');
 
   static const MethodChannel _mediaScannerChannel =
       MethodChannel('com.example.glitch_tv/media_scanner');
@@ -55,8 +60,8 @@ class PodcastDownloadService {
 
   String sanitizeFileName(String title, String audioUrl) {
     // Remove invalid file system characters: \ / : * ? " < > |
-    var clean = title.replaceAll(RegExp(r'[\\/:*?"<>|\x00-\x1F]'), ' ').trim();
-    clean = clean.replaceAll(RegExp(r'\s+'), ' ');
+    var clean = title.replaceAll(_invalidFileCharsRegex, ' ').trim();
+    clean = clean.replaceAll(_multiSpaceRegex, ' ');
     if (clean.isEmpty) {
       clean = 'Podcast_Episode_${audioUrl.hashCode.abs()}';
     }
@@ -347,39 +352,67 @@ class PodcastDownloadService {
     await box.delete(key);
   }
 
-  Future<List<DownloadedEpisodeDto>> getDownloadedEpisodes() async {
+  static List<({dynamic key, DownloadedEpisodeDto dto})> _decodeHiveRecords(
+    List<({dynamic key, dynamic value})> entries,
+  ) {
+    final List<({dynamic key, DownloadedEpisodeDto dto})> parsed = [];
+    for (final entry in entries) {
+      try {
+        final value = entry.value;
+        if (value is String) {
+          final map = jsonDecode(value) as Map<String, dynamic>;
+          parsed.add((key: entry.key, dto: DownloadedEpisodeDto.fromJson(map)));
+        } else if (value is Map) {
+          final map = Map<String, dynamic>.from(value);
+          parsed.add((key: entry.key, dto: DownloadedEpisodeDto.fromJson(map)));
+        }
+      } catch (_) {}
+    }
+    return parsed;
+  }
+
+  static Future<List<({dynamic key, DownloadedEpisodeDto dto})>>
+      _decodeHiveRecordsInIsolate(
+    List<({dynamic key, dynamic value})> entries,
+  ) => Isolate.run(() => _decodeHiveRecords(entries));
+
+  Future<({List<DownloadedEpisodeDto> episodes, int totalBytes})>
+      _loadDownloadedEpisodesInternal() async {
     final box = await _getBox();
     final List<DownloadedEpisodeDto> episodes = [];
     final Set<String> seenPaths = {};
     final Set<String> seenTitles = {};
+    int totalBytes = 0;
 
     // 1. Load from Hive
     if (box != null) {
       final List<dynamic> keysToDelete = [];
-      for (var key in box.keys) {
+      final rawEntries = <({dynamic key, dynamic value})>[];
+      for (final key in box.keys) {
         final value = box.get(key);
         if (value != null) {
-          try {
-            DownloadedEpisodeDto dto;
-            if (value is String) {
-              final map = jsonDecode(value) as Map<String, dynamic>;
-              dto = DownloadedEpisodeDto.fromJson(map);
-            } else if (value is Map) {
-              final map = Map<String, dynamic>.from(value);
-              dto = DownloadedEpisodeDto.fromJson(map);
-            } else {
-              continue;
-            }
+          rawEntries.add((key: key, value: value));
+        }
+      }
 
-            // Verify if file still exists on disk
-            final file = await getDownloadedFile(
-              podcastId: dto.podcastId,
-              episodeTitle: dto.episodeTitle,
-              audioUrl: dto.audioUrl,
-            );
+      final parsedRecords = rawEntries.length >= 10
+          ? await _decodeHiveRecordsInIsolate(rawEntries)
+          : _decodeHiveRecords(rawEntries);
 
-            if (file != null && await file.exists() && await file.length() > 0) {
-              final length = await file.length();
+      for (final record in parsedRecords) {
+        try {
+          var dto = record.dto;
+          // Verify if file still exists on disk
+          final file = await getDownloadedFile(
+            podcastId: dto.podcastId,
+            episodeTitle: dto.episodeTitle,
+            audioUrl: dto.audioUrl,
+          );
+
+          if (file != null && await file.exists()) {
+            final length = await file.length();
+            if (length > 0) {
+              totalBytes += length;
               dto = dto.copyWith(
                 localPath: file.path,
                 fileSize: formatBytes(length),
@@ -388,16 +421,18 @@ class PodcastDownloadService {
               seenPaths.add(file.path);
               seenTitles.add(dto.episodeTitle.trim().toLowerCase());
             } else {
-              keysToDelete.add(key);
+              keysToDelete.add(record.key);
             }
-          } catch (e) {
-            debugPrint('Error parsing downloaded episode dto: $e');
+          } else {
+            keysToDelete.add(record.key);
           }
+        } catch (e) {
+          debugPrint('Error verifying downloaded episode dto: $e');
         }
       }
 
       // Clean up orphaned records
-      for (var k in keysToDelete) {
+      for (final k in keysToDelete) {
         await box.delete(k);
       }
     }
@@ -420,7 +455,7 @@ class PodcastDownloadService {
         dirsToScan.add(Directory('/storage/emulated/0/Podcasts'));
       }
 
-      final audioExtensions = {'.mp3', '.m4a', '.aac', '.wav', '.ogg'};
+      const audioExtensions = {'.mp3', '.m4a', '.aac', '.wav', '.ogg'};
 
       for (final dir in dirsToScan) {
         if (!await dir.exists()) continue;
@@ -478,6 +513,7 @@ class PodcastDownloadService {
               downloadedAt: lastModified,
             );
 
+            totalBytes += length;
             episodes.add(dto);
             seenPaths.add(playbackFile.path);
             seenTitles.add(titleNorm);
@@ -496,21 +532,26 @@ class PodcastDownloadService {
     }
 
     episodes.sort((a, b) => b.downloadedAt.compareTo(a.downloadedAt));
-    return episodes;
+    return (episodes: episodes, totalBytes: totalBytes);
+  }
+
+  Future<({List<DownloadedEpisodeDto> episodes, String totalSizeFormatted})>
+      getDownloadedEpisodesWithTotalSize() async {
+    final res = await _loadDownloadedEpisodesInternal();
+    return (
+      episodes: res.episodes,
+      totalSizeFormatted: formatBytes(res.totalBytes),
+    );
+  }
+
+  Future<List<DownloadedEpisodeDto>> getDownloadedEpisodes() async {
+    final res = await _loadDownloadedEpisodesInternal();
+    return res.episodes;
   }
 
   Future<int> getTotalDownloadedSizeBytes() async {
-    final episodes = await getDownloadedEpisodes();
-    int total = 0;
-    for (var ep in episodes) {
-      final size = await getDownloadedFileSize(
-        podcastId: ep.podcastId,
-        episodeTitle: ep.episodeTitle,
-        audioUrl: ep.audioUrl,
-      );
-      total += size;
-    }
-    return total;
+    final res = await _loadDownloadedEpisodesInternal();
+    return res.totalBytes;
   }
 
   Future<String> getTotalDownloadedSizeFormatted() async {

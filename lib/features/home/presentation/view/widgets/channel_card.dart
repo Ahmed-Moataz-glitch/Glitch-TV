@@ -7,7 +7,6 @@ import 'package:glitch_tv/core/utils/app_theme.dart';
 import 'package:glitch_tv/core/utils/app_toast.dart';
 import 'package:glitch_tv/features/favorites/presentation/view_model/favorites_cubit.dart';
 import 'package:glitch_tv/features/home/domain/entities/channel_item_entity.dart';
-import 'package:shimmer/shimmer.dart';
 import 'package:toastification/toastification.dart';
 
 class ChannelCard extends StatelessWidget {
@@ -22,7 +21,7 @@ class ChannelCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final devicePixelRatio = MediaQuery.of(context).devicePixelRatio;
+    final devicePixelRatio = MediaQuery.devicePixelRatioOf(context);
     final channel = item.channel;
     final logoUrl = item.logoUrl;
     final category =
@@ -69,16 +68,14 @@ class ChannelCard extends StatelessWidget {
                                   memCacheHeight: (100 * devicePixelRatio).round(),
                                   maxWidthDiskCache: 250,
                                   maxHeightDiskCache: 250,
+                                  fadeInDuration: const Duration(milliseconds: 120),
+                                  fadeOutDuration: const Duration(milliseconds: 80),
                                   fit: BoxFit.contain,
                                   alignment: Alignment.center,
-                                  placeholder: (context, url) =>
-                                      Shimmer.fromColors(
-                                    baseColor: context.cardBg,
-                                    highlightColor:
-                                        AppColors.primary.withAlpha(40),
-                                    child: Container(
-                                      color: context.cardBg,
-                                    ),
+                                  placeholder: (context, url) => Icon(
+                                    Icons.tv,
+                                    size: 32.sp,
+                                    color: AppColors.primaryLight.withAlpha(90),
                                   ),
                                   errorWidget: (context, url, error) => Icon(
                                     Icons.tv,

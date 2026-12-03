@@ -57,43 +57,49 @@ class PodcastEpisodeDto {
     final descEl = itemElement.findElements('description');
     final itunesSummaryEl = itemElement.findElements('itunes:summary');
     final contentEl = itemElement.findElements('content:encoded');
-    
+
     String rawDesc = '';
-    if (descEl.isNotEmpty && descEl.first.innerText.trim().isNotEmpty) {
-      rawDesc = descEl.first.innerText;
-    } else if (itunesSummaryEl.isNotEmpty) {
+    if (itunesSummaryEl.isNotEmpty && itunesSummaryEl.first.innerText.trim().isNotEmpty) {
       rawDesc = itunesSummaryEl.first.innerText;
-    } else if (contentEl.isNotEmpty) {
+    } else if (descEl.isNotEmpty && descEl.first.innerText.trim().isNotEmpty) {
+      rawDesc = descEl.first.innerText;
+    } else if (contentEl.isNotEmpty && contentEl.first.innerText.trim().isNotEmpty) {
       rawDesc = contentEl.first.innerText;
     }
     final description = _cleanHtmlAndText(rawDesc);
 
-    // 5. Pub Date
+    // 5. Duration
+    final durationEl = itemElement.findElements('itunes:duration');
+    String rawDuration = '';
+    if (durationEl.isNotEmpty) {
+      rawDuration = _cleanText(durationEl.first.innerText);
+    }
+    final duration = _formatDuration(rawDuration);
+
+    // 6. PubDate
     final pubDateEl = itemElement.findElements('pubDate');
-    final pubDate = pubDateEl.isNotEmpty
-        ? _formatPubDate(_cleanText(pubDateEl.first.innerText))
-        : '';
+    String rawPubDate = '';
+    if (pubDateEl.isNotEmpty) {
+      rawPubDate = _cleanText(pubDateEl.first.innerText);
+    }
+    final pubDate = _formatPubDate(rawPubDate);
 
-    // 6. Duration
-    final itunesDurationEl = itemElement.findElements('itunes:duration');
-    final duration = itunesDurationEl.isNotEmpty
-        ? _formatDuration(_cleanText(itunesDurationEl.first.innerText))
-        : '';
-
-    // 7. Artwork URL
+    // 7. Artwork Image
     final itunesImageEl = itemElement.findElements('itunes:image');
-    String artworkUrl = '';
+    String artworkUrl = fallbackArtwork;
     if (itunesImageEl.isNotEmpty) {
-      artworkUrl = itunesImageEl.first.getAttribute('href') ?? '';
-    }
-    if (artworkUrl.isEmpty) {
-      artworkUrl = fallbackArtwork;
+      final href = itunesImageEl.first.getAttribute('href');
+      if (href != null && href.isNotEmpty) {
+        artworkUrl = href;
+      }
     }
 
-    // 8. Episode Number
-    final itunesEpEl = itemElement.findElements('itunes:episode');
-    final episodeNumber =
-        itunesEpEl.isNotEmpty ? _cleanText(itunesEpEl.first.innerText) : '';
+    // 8. Episode number
+    final epNumEl = itemElement.findElements('itunes:episode');
+    String episodeNumber = '';
+    if (epNumEl.isNotEmpty) {
+      episodeNumber = _cleanText(epNumEl.first.innerText);
+    }
 
     return PodcastEpisodeDto(
       id: id,
@@ -106,6 +112,30 @@ class PodcastEpisodeDto {
       episodeNumber: episodeNumber,
     );
   }
+
+  factory PodcastEpisodeDto.fromJson(Map<String, dynamic> json) {
+    return PodcastEpisodeDto(
+      id: (json['id'] as String?) ?? '',
+      title: (json['title'] as String?) ?? '',
+      description: (json['description'] as String?) ?? '',
+      audioUrl: (json['audioUrl'] as String?) ?? '',
+      duration: (json['duration'] as String?) ?? '',
+      pubDate: (json['pubDate'] as String?) ?? '',
+      artworkUrl: (json['artworkUrl'] as String?) ?? '',
+      episodeNumber: (json['episodeNumber'] as String?) ?? '',
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'title': title,
+    'description': description,
+    'audioUrl': audioUrl,
+    'duration': duration,
+    'pubDate': pubDate,
+    'artworkUrl': artworkUrl,
+    'episodeNumber': episodeNumber,
+  };
 
   static List<PodcastEpisodeDto> fromXmlDocument(
     XmlDocument document, {
@@ -153,13 +183,16 @@ class PodcastEpisodeDto {
         .trim();
   }
 
+  static final RegExp _htmlTagRegex = RegExp(r'<[^>]*>');
+  static final RegExp _multiSpaceRegex = RegExp(r'\s+');
+
   static String _cleanHtmlAndText(String htmlString) {
     if (htmlString.isEmpty) return '';
     var text = _cleanText(htmlString);
     // Strip HTML tags like <p>, <br>, <a>, etc.
-    text = text.replaceAll(RegExp(r'<[^>]*>'), ' ');
+    text = text.replaceAll(_htmlTagRegex, ' ');
     // Remove extra whitespaces and newlines
-    text = text.replaceAll(RegExp(r'\s+'), ' ').trim();
+    text = text.replaceAll(_multiSpaceRegex, ' ').trim();
     return text;
   }
 

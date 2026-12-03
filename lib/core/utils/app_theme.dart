@@ -16,9 +16,7 @@ class AppScrollBehavior extends MaterialScrollBehavior {
 
   @override
   ScrollPhysics getScrollPhysics(BuildContext context) {
-    return const BouncingScrollPhysics(
-      decelerationRate: ScrollDecelerationRate.fast,
-    );
+    return const BouncingScrollPhysics();
   }
 }
 

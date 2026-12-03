@@ -17,7 +17,7 @@ class PodcastInfoHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final devicePixelRatio = MediaQuery.of(context).devicePixelRatio;
+    final devicePixelRatio = MediaQuery.devicePixelRatioOf(context);
     final l10n = context.l10n;
 
     return Container(

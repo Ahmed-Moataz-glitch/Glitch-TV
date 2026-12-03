@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:isolate';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:glitch_tv/core/utils/api_result.dart';
 import 'package:glitch_tv/features/home/data/models/channels_model.dart';
@@ -29,6 +30,10 @@ class HomeCubit extends Cubit<HomeState> {
   String _selectedCategory = 'All';
   String _searchQuery = '';
   Timer? _searchDebounce;
+  Timer? _prewarmTimer;
+  int _filterGeneration = 0;
+
+  static final RegExp _nonAlnumSpaceRegex = RegExp(r'[^a-zA-Z0-9]');
 
   HomeCubit({
     required this.fetchLogosUseCase,
@@ -40,7 +45,143 @@ class HomeCubit extends Cubit<HomeState> {
   @override
   Future<void> close() {
     _searchDebounce?.cancel();
+    _prewarmTimer?.cancel();
     return super.close();
+  }
+
+  static ({
+    List<ChannelItemEntity> items,
+    List<String> categories,
+  }) _buildChannelCatalog({
+    required List<LogosResponseEntity> logosList,
+    required List<ChannelsResponseEntity> channelsList,
+    required List<String> targetChannelIds,
+  }) {
+    final Map<String, ChannelsResponseEntity> channelMap = {
+      for (final ch in channelsList) ch.id.toLowerCase(): ch,
+    };
+
+    final Map<String, LogosResponseEntity> logoMap = {};
+    for (final logo in logosList) {
+      if (logo.inUse && logo.url.isNotEmpty) {
+        logoMap.putIfAbsent(logo.channel.toLowerCase(), () => logo);
+      }
+    }
+
+    final Set<String> categoriesSet = {'All'};
+    final List<ChannelItemEntity> itemEntities = [];
+    final Set<String> processedChannels = {};
+
+    for (final targetId in targetChannelIds) {
+      final lowerTargetId = targetId.toLowerCase();
+      if (processedChannels.contains(lowerTargetId)) continue;
+
+      final logo = logoMap[lowerTargetId];
+      if (logo == null) continue;
+
+      processedChannels.add(lowerTargetId);
+
+      final channelObj = channelMap[lowerTargetId];
+      if (channelObj != null &&
+          (channelObj.isNsfw || channelObj.closed.isNotEmpty)) {
+        continue;
+      }
+
+      final channel = channelObj ??
+          ChannelsResponseEntity(
+            id: targetId,
+            name: _formatChannelName(targetId),
+            altNames: const [],
+            network: '',
+            owners: const [],
+            country: '',
+            categories: const ['General'],
+            isNsfw: false,
+            launched: '',
+            closed: '',
+            replacedBy: '',
+            website: '',
+          );
+
+      for (final cat in channel.categories) {
+        if (cat.isNotEmpty) {
+          final formattedCat = cat[0].toUpperCase() + cat.substring(1);
+          categoriesSet.add(formattedCat);
+        }
+      }
+
+      itemEntities.add(ChannelItemEntity(
+        channel: channel,
+        logoUrl: logo.url,
+      ));
+    }
+
+    final categories = categoriesSet.toList()
+      ..sort((a, b) {
+        if (a == 'All') return -1;
+        if (b == 'All') return 1;
+        return a.compareTo(b);
+      });
+
+    return (items: itemEntities, categories: categories);
+  }
+
+  static List<ChannelItemEntity> _filterChannelItems({
+    required List<ChannelItemEntity> allItems,
+    required String selectedCategory,
+    required String searchQuery,
+  }) {
+    Iterable<ChannelItemEntity> filtered = allItems;
+
+    if (selectedCategory != 'All') {
+      final targetLower = selectedCategory.toLowerCase();
+      filtered = filtered.where((item) {
+        return item.channel.categories.any(
+          (c) => c.isNotEmpty && c.toLowerCase() == targetLower,
+        );
+      });
+    }
+
+    if (searchQuery.isNotEmpty) {
+      filtered = filtered.where((item) {
+        final name = item.channel.name.toLowerCase();
+        final id = item.channel.id.toLowerCase();
+        return name.contains(searchQuery) || id.contains(searchQuery);
+      });
+    }
+
+    return filtered.toList();
+  }
+
+  static Future<({
+    List<ChannelItemEntity> items,
+    List<String> categories,
+  })> _buildCatalogInIsolate({
+    required List<LogosResponseEntity> logosList,
+    required List<ChannelsResponseEntity> channelsList,
+    required List<String> targetChannelIds,
+  }) {
+    return Isolate.run(
+      () => _buildChannelCatalog(
+        logosList: logosList,
+        channelsList: channelsList,
+        targetChannelIds: targetChannelIds,
+      ),
+    );
+  }
+
+  static Future<List<ChannelItemEntity>> _filterChannelsInIsolate({
+    required List<ChannelItemEntity> allItems,
+    required String selectedCategory,
+    required String searchQuery,
+  }) {
+    return Isolate.run(
+      () => _filterChannelItems(
+        allItems: allItems,
+        selectedCategory: selectedCategory,
+        searchQuery: searchQuery,
+      ),
+    );
   }
 
   Future<void> loadData({bool forceRefresh = false}) async {
@@ -52,6 +193,7 @@ class HomeCubit extends Cubit<HomeState> {
         fetchRadioStationsUseCase.call(forceRefresh: forceRefresh),
         fetchPodcastsUseCase.call(forceRefresh: forceRefresh),
       ]);
+      if (isClosed) return;
 
       final logosResult = results[0] as ApiResult<List<LogosResponseEntity>>;
       final channelsResult = results[1] as ApiResult<List<ChannelsResponseEntity>>;
@@ -80,83 +222,37 @@ class HomeCubit extends Cubit<HomeState> {
         _podcasts = podcastsResult.data ?? [];
       }
 
-      // Build channel lookup map by lowercased ID
-      final Map<String, ChannelsResponseEntity> channelMap = {
-        for (var ch in channelsList) ch.id.toLowerCase(): ch
-      };
-
-      // Build logo lookup map by lowercased channel ID
-      final Map<String, LogosResponseEntity> logoMap = {};
-      for (var logo in logosList) {
-        if (logo.inUse && logo.url.isNotEmpty) {
-          logoMap.putIfAbsent(logo.channel.toLowerCase(), () => logo);
-        }
-      }
-
-      final Set<String> categoriesSet = {'All'};
-      final List<ChannelItemEntity> itemEntities = [];
-      final Set<String> processedChannels = {};
-
-      // Filter specifically for channel IDs listed in channels_model.dart
-      for (var targetId in channels) {
-        final lowerTargetId = targetId.toLowerCase();
-        if (processedChannels.contains(lowerTargetId)) continue;
-
-        final logo = logoMap[lowerTargetId];
-        if (logo == null) continue;
-
-        processedChannels.add(lowerTargetId);
-
-        final channelObj = channelMap[lowerTargetId];
-        
-        if (channelObj != null && (channelObj.isNsfw || channelObj.closed.isNotEmpty)) {
-          continue;
-        }
-
-        final channel = channelObj ??
-            ChannelsResponseEntity(
-              id: targetId,
-              name: _formatChannelName(targetId),
-              altNames: const [],
-              network: '',
-              owners: const [],
-              country: '',
-              categories: const ['General'],
-              isNsfw: false,
-              launched: '',
-              closed: '',
-              replacedBy: '',
-              website: '',
+      final targetChannelIds = List<String>.from(channels);
+      final catalog = (logosList.length + channelsList.length) >= 50
+          ? await _buildCatalogInIsolate(
+              logosList: logosList,
+              channelsList: channelsList,
+              targetChannelIds: targetChannelIds,
+            )
+          : _buildChannelCatalog(
+              logosList: logosList,
+              channelsList: channelsList,
+              targetChannelIds: targetChannelIds,
             );
+      if (isClosed) return;
 
-        for (var cat in channel.categories) {
-          if (cat.isNotEmpty) {
-            final formattedCat = cat[0].toUpperCase() + cat.substring(1);
-            categoriesSet.add(formattedCat);
-          }
-        }
-
-        itemEntities.add(ChannelItemEntity(
-          channel: channel,
-          logoUrl: logo.url,
-        ));
-      }
-
-      _allItemEntities = itemEntities;
-      _categories = categoriesSet.toList()..sort((a, b) {
-        if (a == 'All') return -1;
-        if (b == 'All') return 1;
-        return a.compareTo(b);
-      });
-
+      _allItemEntities = catalog.items;
+      _categories = catalog.categories;
       _featuredItemEntities = List.from(_allItemEntities);
 
-      _applyFilters();
+      await _applyFilters();
 
-      // Pre-warm channel streams cache in background for instant playback across the app
-      ChannelDetailsApi().fetchStreams(forceRefresh: forceRefresh);
+      // Pre-warm channel streams cache in background after UI settles
+      _prewarmTimer?.cancel();
+      _prewarmTimer = Timer(const Duration(milliseconds: 350), () {
+        if (!isClosed) {
+          ChannelDetailsApi().fetchStreams(forceRefresh: forceRefresh);
+        }
+      });
     } catch (e) {
-      emit(HomeError('Failed to load channels: ${e.toString()}'));
+      if (!isClosed) {
+        emit(HomeError('Failed to load channels: ${e.toString()}'));
+      }
     }
   }
 
@@ -173,43 +269,41 @@ class HomeCubit extends Cubit<HomeState> {
     });
   }
 
-  void _applyFilters() {
-    List<ChannelItemEntity> filtered = _allItemEntities;
+  Future<void> _applyFilters() async {
+    final generation = ++_filterGeneration;
+    final allItems = _allItemEntities;
+    final selectedCategory = _selectedCategory;
+    final searchQuery = _searchQuery;
 
-    // Filter by Category
-    if (_selectedCategory != 'All') {
-      filtered = filtered.where((item) {
-        final itemCats = item.channel.categories
-            .map((c) => c.isEmpty ? '' : c[0].toUpperCase() + c.substring(1))
-            .toList();
-        return itemCats.contains(_selectedCategory);
-      }).toList();
-    }
+    final filtered = allItems.length >= 100
+        ? await _filterChannelsInIsolate(
+            allItems: allItems,
+            selectedCategory: selectedCategory,
+            searchQuery: searchQuery,
+          )
+        : _filterChannelItems(
+            allItems: allItems,
+            selectedCategory: selectedCategory,
+            searchQuery: searchQuery,
+          );
 
-    // Filter by Search Query
-    if (_searchQuery.isNotEmpty) {
-      filtered = filtered.where((item) {
-        final name = item.channel.name.toLowerCase();
-        final id = item.channel.id.toLowerCase();
-        return name.contains(_searchQuery) || id.contains(_searchQuery);
-      }).toList();
-    }
+    if (isClosed || generation != _filterGeneration) return;
 
     emit(HomeSuccess(
       allItems: _allItemEntities,
       filteredItems: filtered,
       featuredItems: _featuredItemEntities,
       categories: _categories,
-      selectedCategory: _selectedCategory,
+      selectedCategory: selectedCategory,
       radioStations: _radioStations,
       podcasts: _podcasts,
     ));
   }
 
-  String _formatChannelName(String channelId) {
+  static String _formatChannelName(String channelId) {
     final parts = channelId.split('.');
     if (parts.isNotEmpty) {
-      return parts.first.replaceAll(RegExp(r'[^a-zA-Z0-9]'), ' ').trim();
+      return parts.first.replaceAll(_nonAlnumSpaceRegex, ' ').trim();
     }
     return channelId;
   }

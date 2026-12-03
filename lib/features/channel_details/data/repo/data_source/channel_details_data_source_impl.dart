@@ -1,3 +1,4 @@
+import 'dart:isolate';
 import 'package:glitch_tv/core/utils/api_result.dart';
 import 'package:glitch_tv/features/channel_details/data/api/channel_details_api.dart';
 import 'package:glitch_tv/features/channel_details/data/models/channel_stream_dto.dart';
@@ -11,12 +12,48 @@ class ChannelDetailsDataSourceImpl extends ChannelDetailsDataSource {
   final ChannelDetailsApi _api;
   ChannelDetailsDataSourceImpl(this._api);
 
+  static List<EpgProgrammeEntity> _mapEpgDtos(List<EpgProgrammeDto> dtos) {
+    return dtos.map((e) => e.toEntity()).toList();
+  }
+
+  static List<ChannelStreamEntity> _matchAndMapStreams(
+    List<ChannelStreamDto> allStreams,
+    String lowerTarget,
+  ) {
+    var matched = allStreams
+        .where((s) => s.channel != null && s.channel!.toLowerCase().trim() == lowerTarget)
+        .toList();
+
+    if (matched.isEmpty) {
+      final prefix = lowerTarget.split('.').first;
+      matched = allStreams
+          .where((s) =>
+              (s.channel != null && s.channel!.toLowerCase().trim() == prefix) ||
+              (s.title != null && s.title!.toLowerCase().trim() == lowerTarget))
+          .toList();
+    }
+
+    return matched.map((s) => s.toEntity()).toList();
+  }
+
+  static Future<List<EpgProgrammeEntity>> _mapEpgInIsolate(
+    List<EpgProgrammeDto> dtos,
+  ) => Isolate.run(() => _mapEpgDtos(dtos));
+
+  static Future<List<ChannelStreamEntity>> _matchAndMapStreamsInIsolate(
+    List<ChannelStreamDto> allStreams,
+    String lowerTarget,
+  ) => Isolate.run(() => _matchAndMapStreams(allStreams, lowerTarget));
+
   @override
   Future<ApiResult<List<EpgProgrammeEntity>>> fetchEpgGuide({bool forceRefresh = false}) async {
     final result = await _api.fetchEpgGuide(forceRefresh: forceRefresh);
     switch (result) {
       case ApiSuccess<List<EpgProgrammeDto>>():
-        final entities = result.data?.map((e) => e.toEntity()).toList() ?? [];
+        final dtos = result.data ?? const [];
+        final entities = dtos.length >= 50
+            ? await _mapEpgInIsolate(dtos)
+            : _mapEpgDtos(dtos);
         return ApiSuccess<List<EpgProgrammeEntity>>(entities);
       case ApiError<List<EpgProgrammeDto>>():
         return ApiError<List<EpgProgrammeEntity>>(result.message);
@@ -57,23 +94,10 @@ class ChannelDetailsDataSourceImpl extends ChannelDetailsDataSource {
       final result = await _api.fetchStreams(forceRefresh: forceRefresh);
       switch (result) {
         case ApiSuccess<List<ChannelStreamDto>>():
-          final allStreams = result.data ?? [];
-
-          // Exact and prefix matching
-          var matched = allStreams
-              .where((s) => s.channel != null && s.channel!.toLowerCase().trim() == lowerTarget)
-              .toList();
-
-          if (matched.isEmpty) {
-            final prefix = lowerTarget.split('.').first;
-            matched = allStreams
-                .where((s) =>
-                    (s.channel != null && s.channel!.toLowerCase().trim() == prefix) ||
-                    (s.title != null && s.title!.toLowerCase().trim() == lowerTarget))
-                .toList();
-          }
-
-          final apiEntities = matched.map((s) => s.toEntity()).toList();
+          final allStreams = result.data ?? const [];
+          final apiEntities = allStreams.length >= 50
+              ? await _matchAndMapStreamsInIsolate(allStreams, lowerTarget)
+              : _matchAndMapStreams(allStreams, lowerTarget);
 
           // Merge verified streams first, then deduplicated API streams
           final List<ChannelStreamEntity> combined = [...verifiedEntities];
