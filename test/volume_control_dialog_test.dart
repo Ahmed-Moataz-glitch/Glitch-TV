@@ -96,5 +96,43 @@ void main() {
       expect(find.widgetWithText(ChoiceChip, 'كتم'), findsOneWidget);
       expect(find.text('تم'), findsOneWidget);
     });
+
+    testWidgets('renders compactly without clipping in landscape fullscreen', (
+      WidgetTester tester,
+    ) async {
+      tester.view.physicalSize = const Size(844, 360);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await tester.pumpWidget(
+        _buildTestApp(
+          initialVolume: 1.0,
+          onVolumeChanged: (_) {},
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Open Volume'));
+      await tester.pumpAndSettle();
+
+      final dialogBox = tester.getRect(
+        find
+            .descendant(
+              of: find.byType(AlertDialog),
+              matching: find.byType(Material),
+            )
+            .first,
+      );
+      final muteChipBox = tester.getRect(find.widgetWithText(ChoiceChip, 'Mute'));
+      final fullChipBox = tester.getRect(find.widgetWithText(ChoiceChip, '100%'));
+      final doneBox = tester.getRect(find.text('Done'));
+
+      expect(dialogBox.height, lessThan(260));
+      expect(dialogBox.width, lessThan(380));
+      expect(muteChipBox.bottom, lessThanOrEqualTo(doneBox.top));
+      expect(fullChipBox.bottom, lessThanOrEqualTo(doneBox.top));
+      expect(doneBox.bottom, lessThanOrEqualTo(dialogBox.bottom));
+    });
   });
 }

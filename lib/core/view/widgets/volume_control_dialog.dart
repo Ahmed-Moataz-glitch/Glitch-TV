@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:glitch_tv/core/utils/app_colors.dart';
 import 'package:glitch_tv/core/utils/app_theme.dart';
 
@@ -54,12 +53,27 @@ class _VolumeControlDialogState extends State<_VolumeControlDialog> {
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
+    final screenSize = MediaQuery.sizeOf(context);
+    final isLandscape = screenSize.width > screenSize.height;
 
     return AlertDialog(
       scrollable: true,
       backgroundColor: context.cardBg,
+      insetPadding: EdgeInsets.symmetric(
+        horizontal: isLandscape ? 24 : 24,
+        vertical: isLandscape ? 12 : 24,
+      ),
+      titlePadding: isLandscape
+          ? const EdgeInsets.fromLTRB(18, 12, 18, 4)
+          : const EdgeInsets.fromLTRB(22, 18, 22, 8),
+      contentPadding: isLandscape
+          ? const EdgeInsets.fromLTRB(18, 4, 18, 4)
+          : const EdgeInsets.fromLTRB(22, 8, 22, 12),
+      actionsPadding: isLandscape
+          ? const EdgeInsets.fromLTRB(16, 0, 16, 8)
+          : const EdgeInsets.fromLTRB(20, 0, 20, 12),
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(20.r),
+        borderRadius: BorderRadius.circular(isLandscape ? 16 : 20),
         side: BorderSide(
           color: context.isDark
               ? Colors.white.withValues(alpha: 0.1)
@@ -67,89 +81,116 @@ class _VolumeControlDialogState extends State<_VolumeControlDialog> {
         ),
       ),
       title: Row(
+        mainAxisSize: MainAxisSize.min,
         children: [
           Icon(
             _currentVolume == 0.0
                 ? Icons.volume_off_rounded
                 : Icons.volume_up_rounded,
             color: AppColors.primaryLight,
-            size: 24.sp,
+            size: isLandscape ? 20 : 22,
           ),
-          SizedBox(width: 8.w),
+          const SizedBox(width: 8),
           Flexible(
             child: Text(
               l10n?.volumeLevel ?? 'Volume Level',
               style: TextStyle(
                 color: context.textPrimary,
-                fontSize: 18.sp,
+                fontSize: isLandscape ? 16 : 18,
                 fontWeight: FontWeight.bold,
               ),
             ),
           ),
         ],
       ),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text(
-            '${(_currentVolume * 100).round()}%',
-            style: TextStyle(
-              color: AppColors.primaryLight,
-              fontSize: 26.sp,
-              fontWeight: FontWeight.bold,
+      content: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxWidth: isLandscape ? 320 : 340,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              '${(_currentVolume * 100).round()}%',
+              style: TextStyle(
+                color: AppColors.primaryLight,
+                fontSize: isLandscape ? 20 : 24,
+                fontWeight: FontWeight.bold,
+              ),
             ),
-          ),
-          SizedBox(height: 16.h),
-          SliderTheme(
-            data: SliderThemeData(
-              activeTrackColor: AppColors.primary,
-              inactiveTrackColor: context.scaffoldBg,
-              thumbColor: AppColors.primaryLight,
-              overlayColor: AppColors.primary.withAlpha(30),
-              trackHeight: 5.h,
-            ),
-            child: Slider(
-              value: _currentVolume,
-              min: 0.0,
-              max: 1.0,
-              onChanged: _updateVolume,
-            ),
-          ),
-          SizedBox(height: 16.h),
-          Wrap(
-            spacing: 8.w,
-            runSpacing: 8.h,
-            alignment: WrapAlignment.center,
-            children: _presets.map((level) {
-              final label = level == 0.0
-                  ? (l10n?.mute ?? 'Mute')
-                  : '${(level * 100).toInt()}%';
-              final isSelected = (_currentVolume - level).abs() < 0.05;
-              return ChoiceChip(
-                label: Text(label),
-                selected: isSelected,
-                selectedColor: AppColors.primary,
-                backgroundColor: context.scaffoldBg,
-                labelStyle: TextStyle(
-                  color: isSelected ? Colors.white : context.textPrimary,
-                  fontSize: 12.sp,
-                  fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
+            SizedBox(height: isLandscape ? 4 : 12),
+            SliderTheme(
+              data: SliderThemeData(
+                activeTrackColor: AppColors.primary,
+                inactiveTrackColor: context.scaffoldBg,
+                thumbColor: AppColors.primaryLight,
+                overlayColor: AppColors.primary.withAlpha(30),
+                trackHeight: isLandscape ? 4 : 5,
+                thumbShape: RoundSliderThumbShape(
+                  enabledThumbRadius: isLandscape ? 8 : 10,
                 ),
-                onSelected: (_) => _updateVolume(level),
-                showCheckmark: false,
-              );
-            }).toList(),
-          ),
-        ],
+                overlayShape: RoundSliderOverlayShape(
+                  overlayRadius: isLandscape ? 14 : 18,
+                ),
+              ),
+              child: Slider(
+                value: _currentVolume,
+                min: 0.0,
+                max: 1.0,
+                onChanged: _updateVolume,
+              ),
+            ),
+            SizedBox(height: isLandscape ? 6 : 12),
+            Wrap(
+              spacing: isLandscape ? 6 : 8,
+              runSpacing: isLandscape ? 6 : 8,
+              alignment: WrapAlignment.center,
+              children: _presets.map((level) {
+                final label = level == 0.0
+                    ? (l10n?.mute ?? 'Mute')
+                    : '${(level * 100).toInt()}%';
+                final isSelected = (_currentVolume - level).abs() < 0.05;
+                return ChoiceChip(
+                  label: Text(label),
+                  selected: isSelected,
+                  selectedColor: AppColors.primary,
+                  backgroundColor: context.scaffoldBg,
+                  visualDensity: isLandscape
+                      ? VisualDensity.compact
+                      : VisualDensity.standard,
+                  materialTapTargetSize: isLandscape
+                      ? MaterialTapTargetSize.shrinkWrap
+                      : MaterialTapTargetSize.padded,
+                  labelPadding: isLandscape
+                      ? const EdgeInsets.symmetric(horizontal: 6)
+                      : null,
+                  labelStyle: TextStyle(
+                    color: isSelected ? Colors.white : context.textPrimary,
+                    fontSize: isLandscape ? 11.5 : 12,
+                    fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
+                  ),
+                  onSelected: (_) => _updateVolume(level),
+                  showCheckmark: false,
+                );
+              }).toList(),
+            ),
+          ],
+        ),
       ),
       actions: [
         TextButton(
+          style: isLandscape
+              ? TextButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                )
+              : null,
           onPressed: () => Navigator.of(context).pop(),
           child: Text(
             l10n?.done ?? 'Done',
-            style: const TextStyle(
+            style: TextStyle(
               color: AppColors.primary,
-              fontSize: 14,
+              fontSize: isLandscape ? 13 : 14,
               fontWeight: FontWeight.bold,
             ),
           ),
