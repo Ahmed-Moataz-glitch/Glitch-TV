@@ -19,8 +19,8 @@ class ChannelDetailsApi {
   static const String _epgCacheKey = 'channel_epg_cache_v2';
   static const String _streamsCacheKey = 'channel_streams_cache';
 
-  static const Duration _epgTtl = Duration(hours: 12);
-  static const Duration _streamsTtl = Duration(hours: 24);
+  static const Duration _epgTtl = Duration(hours: 24);
+  static const Duration _streamsTtl = Duration(hours: 48);
   static const int _domParseThresholdBytes = 256 * 1024;
 
   static final RegExp _channelAttrRegex = RegExp(

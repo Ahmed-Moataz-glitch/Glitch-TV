@@ -334,4 +334,47 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get resumingStream => 'تم استعادة الاتصال. جاري استئناف البث...';
+
+  @override
+  String get volumeLevel => 'مستوى الصوت';
+
+  @override
+  String get mute => 'كتم';
+
+  @override
+  String get done => 'تم';
+
+  @override
+  String get screenFit => 'ملاءمة الشاشة';
+
+  @override
+  String get fitCover => 'ملء الشاشة';
+
+  @override
+  String get fitFill => 'تمديد';
+
+  @override
+  String get fitContain => 'الحجم الأصلي';
+
+  @override
+  String get dataUsage => 'استهلاك البيانات';
+
+  @override
+  String get totalDataUsed => 'إجمالي الاستهلاك';
+
+  @override
+  String get sessionDataUsed => 'الجلسة الحالية';
+
+  @override
+  String get resetDataUsage => 'تصفير';
+
+  @override
+  String get resetDataUsageTitle => 'تصفير عداد البيانات';
+
+  @override
+  String get resetDataUsageConfirm =>
+      'هل أنت متأكد من تصفير عداد استهلاك البيانات إلى 0 ميجابايت؟';
+
+  @override
+  String get mbUnit => 'ميجابايت';
 }

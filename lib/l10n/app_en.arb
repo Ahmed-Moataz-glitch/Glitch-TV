@@ -129,5 +129,19 @@
   "playOffline": "Play Offline",
   "searchDownloads": "Search downloads...",
   "connectionRestored": "Connection Restored",
-  "resumingStream": "Connection restored. Resuming stream..."
+  "resumingStream": "Connection restored. Resuming stream...",
+  "volumeLevel": "Volume Level",
+  "mute": "Mute",
+  "done": "Done",
+  "screenFit": "Screen Fit",
+  "fitCover": "Fill Screen",
+  "fitFill": "Stretch",
+  "fitContain": "Original",
+  "dataUsage": "Data Usage",
+  "totalDataUsed": "Total Data Used",
+  "sessionDataUsed": "Current Session",
+  "resetDataUsage": "Reset",
+  "resetDataUsageTitle": "Reset Data Counter",
+  "resetDataUsageConfirm": "Are you sure you want to reset the data usage counter to 0 MB?",
+  "mbUnit": "MB"
 }

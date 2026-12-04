@@ -3,9 +3,11 @@ package com.example.glitch_tv
 import android.content.ContentUris
 import android.content.ContentValues
 import android.media.MediaScannerConnection
+import android.net.TrafficStats
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.os.Process
 import android.provider.MediaStore
 import com.ryanheise.audioservice.AudioServiceActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -16,9 +18,30 @@ import java.io.FileOutputStream
 
 class MainActivity : AudioServiceActivity() {
     private val CHANNEL = "com.example.glitch_tv/media_scanner"
+    private val DATA_USAGE_CHANNEL = "com.example.glitch_tv/data_usage"
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, DATA_USAGE_CHANNEL).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "getUidBytes" -> {
+                    try {
+                        val uid = Process.myUid()
+                        val rx = TrafficStats.getUidRxBytes(uid)
+                        val tx = TrafficStats.getUidTxBytes(uid)
+                        if (rx < 0L && tx < 0L) {
+                            result.success(null)
+                        } else {
+                            val total = (if (rx > 0L) rx else 0L) + (if (tx > 0L) tx else 0L)
+                            result.success(total)
+                        }
+                    } catch (_: Exception) {
+                        result.success(null)
+                    }
+                }
+                else -> result.notImplemented()
+            }
+        }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL).setMethodCallHandler { call, result ->
             when (call.method) {
                 "saveToPodcasts" -> {

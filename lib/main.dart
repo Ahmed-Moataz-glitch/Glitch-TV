@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
+import 'package:glitch_tv/core/services/data_usage_service.dart';
 import 'package:glitch_tv/core/utils/app_colors.dart';
 import 'package:glitch_tv/core/utils/app_constants.dart';
 import 'package:glitch_tv/core/utils/app_router.dart';
@@ -42,6 +43,7 @@ void main() async {
     preloadArtwork: true,
   );
   await Hive.initFlutter();
+  await DataUsageService.instance.init();
   AppRouter.initializeRouter();
   runApp(const MyApp());
 }

@@ -1,21 +1,21 @@
-import 'dart:isolate';
-import 'dart:convert';
 import 'dart:async';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:glitch_tv/core/services/radio_audio_controller.dart';
+import 'package:glitch_tv/core/utils/api_result.dart';
 import 'package:glitch_tv/core/utils/app_colors.dart';
 import 'package:glitch_tv/core/utils/app_theme.dart';
 import 'package:glitch_tv/core/utils/app_toast.dart';
+import 'package:glitch_tv/core/view/widgets/volume_control_dialog.dart';
 import 'package:glitch_tv/features/home/domain/entities/podcast_entity.dart';
+import 'package:glitch_tv/features/podcast_details/data/api/podcast_details_api.dart';
+import 'package:glitch_tv/features/podcast_details/data/models/podcast_episode_dto.dart';
 import 'package:glitch_tv/features/podcast_details/data/services/podcast_download_service.dart';
-import 'package:http/http.dart' as http;
 import 'package:just_audio/just_audio.dart';
 import 'package:just_audio_background/just_audio_background.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:toastification/toastification.dart';
-import 'package:xml/xml.dart' as xml;
 
 import 'package:glitch_tv/features/podcast_details/domain/entities/podcast_episode_entity.dart';
 
@@ -284,70 +284,16 @@ class _PodcastPlayerPageState extends State<PodcastPlayerPage>
     }
   }
 
-  static Future<List<PodcastEpisode>> _parseEpisodesInIsolate(
-    List<int> bytes,
-    String fallbackTitle,
-  ) {
-    return Isolate.run(() {
-      final bodyText = utf8.decode(bytes, allowMalformed: true);
-      final document = xml.XmlDocument.parse(bodyText);
-      final items = document.findAllElements('item');
-      final list = <PodcastEpisode>[];
-
-      for (final item in items) {
-        final titleElement = item.findElements('title');
-        final enclosureElement = item.findElements('enclosure');
-        if (enclosureElement.isNotEmpty) {
-          final url = enclosureElement.first.getAttribute('url');
-          final type = enclosureElement.first.getAttribute('type') ?? '';
-          if (url != null && url.isNotEmpty) {
-            if (type.contains('audio') ||
-                url.contains('.mp3') ||
-                url.contains('.m4a') ||
-                url.contains('.aac') ||
-                type.isEmpty) {
-              final title = titleElement.isNotEmpty
-                  ? titleElement.first.innerText.trim()
-                  : fallbackTitle;
-
-              final pubDateEl = item.findElements('pubDate');
-              final pubDate = pubDateEl.isNotEmpty
-                  ? pubDateEl.first.innerText
-                  : '';
-
-              list.add(
-                PodcastEpisode(title: title, audioUrl: url, pubDate: pubDate),
-              );
-            }
-          }
-        }
-      }
-      return list;
-    });
-  }
-
   Future<List<PodcastEpisode>> _fetchEpisodesFromFeed(String feedUrl) async {
     if (feedUrl.isEmpty) return [];
-    try {
-      final response = await http
-          .get(
-            Uri.parse(feedUrl),
-            headers: const {
-              'User-Agent':
-                  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-              'Accept': 'application/rss+xml, application/xml, text/xml, */*',
-            },
-          )
-          .timeout(const Duration(seconds: 15));
-
-      if (response.statusCode == 200) {
-        return await _parseEpisodesInIsolate(
-          response.bodyBytes,
-          _currentPodcast.name,
-        );
-      }
-    } catch (e) {
-      debugPrint('RSS feed parsing error: $e');
+    final result = await PodcastDetailsApi().fetchEpisodes(
+      feedUrl: feedUrl,
+      fallbackArtwork: _currentPodcast.artworkUrl,
+    );
+    if (result case ApiSuccess<List<PodcastEpisodeDto>>(:final data?)) {
+      return data
+          .map((dto) => PodcastEpisode.fromEntity(dto.toEntity()))
+          .toList();
     }
     return [];
   }
@@ -793,121 +739,10 @@ class _PodcastPlayerPageState extends State<PodcastPlayerPage>
   }
 
   void _showVolumeDialog() {
-    showDialog(
+    showVolumeControlDialog(
       context: context,
-      builder: (context) {
-        return StatefulBuilder(
-          builder: (context, setDialogState) {
-            final currentVol = _isMuted ? 0.0 : _volume;
-            return AlertDialog(
-              backgroundColor: context.cardBg,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(20.r),
-                side: BorderSide(
-                  color: context.isDark
-                      ? Colors.white.withValues(alpha: 0.1)
-                      : Colors.black.withValues(alpha: 0.1),
-                ),
-              ),
-              title: Row(
-                children: [
-                  Icon(
-                    currentVol == 0.0
-                        ? Icons.volume_off_rounded
-                        : Icons.volume_up_rounded,
-                    color: AppColors.primaryLight,
-                    size: 24.sp,
-                  ),
-                  SizedBox(width: 8.w),
-                  Text(
-                    'Volume Level',
-                    style: TextStyle(
-                      color: context.textPrimary,
-                      fontSize: 18.sp,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                ],
-              ),
-              content: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    '${(currentVol * 100).round()}%',
-                    style: TextStyle(
-                      color: AppColors.primaryLight,
-                      fontSize: 26.sp,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                  SizedBox(height: 16.h),
-                  SliderTheme(
-                    data: SliderThemeData(
-                      activeTrackColor: AppColors.primary,
-                      inactiveTrackColor: context.scaffoldBg,
-                      thumbColor: AppColors.primaryLight,
-                      overlayColor: AppColors.primary.withAlpha(30),
-                      trackHeight: 5.h,
-                    ),
-                    child: Slider(
-                      value: currentVol,
-                      min: 0.0,
-                      max: 1.0,
-                      onChanged: (val) {
-                        setDialogState(() {
-                          _changeVolume(val);
-                        });
-                      },
-                    ),
-                  ),
-                  SizedBox(height: 16.h),
-                  Wrap(
-                    spacing: 8.w,
-                    runSpacing: 8.h,
-                    alignment: WrapAlignment.center,
-                    children: [0.0, 0.25, 0.5, 0.75, 1.0].map((level) {
-                      final label = level == 0.0
-                          ? 'Mute'
-                          : '${(level * 100).toInt()}%';
-                      final isSel = (currentVol - level).abs() < 0.05;
-                      return ChoiceChip(
-                        label: Text(label),
-                        selected: isSel,
-                        selectedColor: AppColors.primary,
-                        backgroundColor: context.scaffoldBg,
-                        labelStyle: TextStyle(
-                          color: isSel ? Colors.white : context.textPrimary,
-                          fontSize: 12.sp,
-                          fontWeight: isSel ? FontWeight.bold : FontWeight.w500,
-                        ),
-                        onSelected: (_) {
-                          setDialogState(() {
-                            _changeVolume(level);
-                          });
-                        },
-                        showCheckmark: false,
-                      );
-                    }).toList(),
-                  ),
-                ],
-              ),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.pop(context),
-                  child: const Text(
-                    'Done',
-                    style: TextStyle(
-                      color: AppColors.primary,
-                      fontSize: 14,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                ),
-              ],
-            );
-          },
-        );
-      },
+      initialVolume: _isMuted ? 0.0 : _volume,
+      onVolumeChanged: _changeVolume,
     );
   }
 

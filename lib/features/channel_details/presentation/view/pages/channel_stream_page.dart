@@ -10,6 +10,7 @@ import 'package:glitch_tv/core/utils/app_router.dart';
 import 'package:glitch_tv/core/utils/app_theme.dart';
 import 'package:glitch_tv/core/utils/app_toast.dart';
 import 'package:glitch_tv/core/view/widgets/offline_wrapper.dart';
+import 'package:glitch_tv/core/view/widgets/volume_control_dialog.dart';
 import 'package:glitch_tv/features/channel_details/data/api/channel_details_api.dart';
 import 'package:glitch_tv/features/channel_details/data/repo/data_source/channel_details_data_source_impl.dart';
 import 'package:glitch_tv/features/channel_details/data/repo/repo/channel_details_repo_impl.dart';
@@ -24,6 +25,32 @@ import 'package:go_router/go_router.dart';
 import 'package:shimmer/shimmer.dart';
 import 'package:s_webview/s_webview.dart' show SWebView;
 import 'package:toastification/toastification.dart';
+
+enum StreamFailureAction { retryInPlace, switchFeed, showError }
+
+class ChannelStreamRecoveryPolicy {
+  static const int maxInPlaceRetries = 2;
+  static const Duration healthyPlaybackThreshold = Duration(seconds: 10);
+
+  static bool shouldPauseForLifecycle(AppLifecycleState state) =>
+      state == AppLifecycleState.paused || state == AppLifecycleState.detached;
+
+  static Duration retryDelayForAttempt(int attempt) =>
+      attempt <= 0 ? const Duration(milliseconds: 900) : const Duration(seconds: 2);
+
+  static StreamFailureAction decideFailureAction({
+    required int retryCount,
+    required bool hasMultipleFeeds,
+  }) {
+    if (retryCount < maxInPlaceRetries) {
+      return StreamFailureAction.retryInPlace;
+    }
+    if (hasMultipleFeeds) {
+      return StreamFailureAction.switchFeed;
+    }
+    return StreamFailureAction.showError;
+  }
+}
 
 class ChannelStreamPage extends StatefulWidget {
   final ChannelItemEntity channelItem;
@@ -44,11 +71,15 @@ class _ChannelStreamPageState extends State<ChannelStreamPage>
   bool _hasStreamError = false;
   bool _wasStreamPaused = false;
   bool _isSyncingToLive = false;
+  double _volume = 1.0;
+  bool _isMuted = false;
+  BoxFit _fullscreenFit = BoxFit.cover;
   DateTime? _lastFullscreenTransitionAt;
   int _retryCount = 0;
   Timer? _reconnectTimer;
   Timer? _playbackWatchdogTimer;
   Timer? _bufferingWatchdogTimer;
+  Timer? _stabilityResetTimer;
   bool _isDisposed = false;
 
   @override
@@ -78,9 +109,7 @@ class _ChannelStreamPageState extends State<ChannelStreamPage>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (_isDisposed) return;
-    if (state == AppLifecycleState.paused ||
-        state == AppLifecycleState.inactive ||
-        state == AppLifecycleState.detached) {
+    if (ChannelStreamRecoveryPolicy.shouldPauseForLifecycle(state)) {
       try {
         if (_betterPlayerController?.isPlaying() == true) {
           _wasStreamPaused = true;
@@ -94,7 +123,7 @@ class _ChannelStreamPageState extends State<ChannelStreamPage>
         if (!_hasStreamError && controller != null) {
           if (_wasStreamPaused && stream != null) {
             _resyncToLiveEdge(controller, stream);
-          } else {
+          } else if (controller.isPlaying() != true) {
             controller.play();
           }
         }
@@ -109,6 +138,8 @@ class _ChannelStreamPageState extends State<ChannelStreamPage>
     _playbackWatchdogTimer = null;
     _bufferingWatchdogTimer?.cancel();
     _bufferingWatchdogTimer = null;
+    _stabilityResetTimer?.cancel();
+    _stabilityResetTimer = null;
 
     final controller = _betterPlayerController;
     _betterPlayerController = null;
@@ -174,7 +205,7 @@ class _ChannelStreamPageState extends State<ChannelStreamPage>
         });
       }
 
-      if (!isWeb) {
+      if (!isWeb && (_betterPlayerController == null || _hasStreamError)) {
         _setupPlayer(successState.selectedStream);
       }
     } else {
@@ -288,35 +319,99 @@ class _ChannelStreamPageState extends State<ChannelStreamPage>
     _cubit.selectStream(nextStream);
   }
 
-  void _startPlaybackWatchdog(ChannelStreamEntity stream) {
+  void _armStabilityResetTimer(BetterPlayerController controller) {
+    if (_stabilityResetTimer?.isActive ?? false) return;
+    _stabilityResetTimer = Timer(
+      ChannelStreamRecoveryPolicy.healthyPlaybackThreshold,
+      () {
+        if (_isDisposed || _betterPlayerController != controller) return;
+        if (!_hasStreamError && !_wasStreamPaused) {
+          _retryCount = 0;
+        }
+      },
+    );
+  }
+
+  void _handleStreamFailure(
+    BetterPlayerController controller,
+    ChannelStreamEntity stream, {
+    bool allowImmediateRetry = false,
+  }) {
+    if (_isDisposed ||
+        !mounted ||
+        _betterPlayerController != controller ||
+        _hasStreamError) {
+      return;
+    }
+
+    _playbackWatchdogTimer?.cancel();
+    _playbackWatchdogTimer = null;
+    _bufferingWatchdogTimer?.cancel();
+    _bufferingWatchdogTimer = null;
+    _stabilityResetTimer?.cancel();
+    _stabilityResetTimer = null;
+
+    final successState = _cubit.state is ChannelStreamSuccess
+        ? _cubit.state as ChannelStreamSuccess
+        : null;
+    final hasMultipleFeeds =
+        successState != null && successState.streams.length > 1;
+
+    final action = ChannelStreamRecoveryPolicy.decideFailureAction(
+      retryCount: _retryCount,
+      hasMultipleFeeds: hasMultipleFeeds,
+    );
+
+    switch (action) {
+      case StreamFailureAction.retryInPlace:
+        final attempt = _retryCount;
+        _retryCount++;
+        _reconnectTimer?.cancel();
+        if (allowImmediateRetry) {
+          _recoverStreamInPlace(controller, stream);
+        } else {
+          final delay = ChannelStreamRecoveryPolicy.retryDelayForAttempt(
+            attempt,
+          );
+          _reconnectTimer = Timer(delay, () {
+            if (!_isDisposed &&
+                mounted &&
+                _betterPlayerController == controller) {
+              _recoverStreamInPlace(controller, stream);
+            }
+          });
+        }
+      case StreamFailureAction.switchFeed:
+        _trySwitchToNextFeed(showToast: true);
+      case StreamFailureAction.showError:
+        _disposeCurrentPlayer();
+        if (mounted) {
+          setState(() {
+            _hasStreamError = true;
+          });
+        }
+    }
+  }
+
+  void _startPlaybackWatchdog(
+    BetterPlayerController controller,
+    ChannelStreamEntity stream,
+  ) {
     final streamUrl = stream.url.trim();
     _playbackWatchdogTimer?.cancel();
     // Start 14-second watchdog to prevent infinite loading spinners on dead/hanging streams
     _playbackWatchdogTimer = Timer(const Duration(seconds: 14), () {
-      if (_isDisposed || !mounted) return;
+      if (_isDisposed || !mounted || _betterPlayerController != controller) {
+        return;
+      }
       if (!_hasStreamError && !_wasStreamPaused) {
         debugPrint('Playback watchdog triggered for stream: $streamUrl');
-        final successState = _cubit.state is ChannelStreamSuccess
-            ? _cubit.state as ChannelStreamSuccess
-            : null;
-        final hasMultipleFeeds =
-            successState != null && successState.streams.length > 1;
-
-        if (hasMultipleFeeds) {
-          _trySwitchToNextFeed(showToast: true);
-        } else {
-          _disposeCurrentPlayer();
-          if (mounted) {
-            setState(() {
-              _hasStreamError = true;
-            });
-          }
-        }
+        _handleStreamFailure(controller, stream, allowImmediateRetry: true);
       }
     });
   }
 
-  Future<void> _resyncToLiveEdge(
+  Future<void> _recoverStreamInPlace(
     BetterPlayerController controller,
     ChannelStreamEntity stream,
   ) async {
@@ -326,26 +421,160 @@ class _ChannelStreamPageState extends State<ChannelStreamPage>
       return;
     }
     final dataSource = _activeDataSource ?? controller.betterPlayerDataSource;
-    if (dataSource == null) return;
+    if (dataSource == null) {
+      await _setupPlayer(stream, isRetry: true);
+      return;
+    }
 
     _isSyncingToLive = true;
     _wasStreamPaused = false;
     _bufferingWatchdogTimer?.cancel();
     _bufferingWatchdogTimer = null;
-    _startPlaybackWatchdog(stream);
+    _startPlaybackWatchdog(controller, stream);
 
     try {
-      await controller.pause();
-      if (_isDisposed || _betterPlayerController != controller) return;
       await controller.setupDataSource(dataSource);
     } catch (e) {
-      debugPrint('Error syncing live stream: $e');
+      debugPrint('Error recovering live stream in-place: $e');
       if (!_isDisposed && mounted && _betterPlayerController == controller) {
-        _setupPlayer(stream, isRetry: true);
+        await _setupPlayer(stream, isRetry: true);
       }
     } finally {
       _isSyncingToLive = false;
     }
+  }
+
+  Future<void> _resyncToLiveEdge(
+    BetterPlayerController controller,
+    ChannelStreamEntity stream,
+  ) async {
+    await _recoverStreamInPlace(controller, stream);
+  }
+
+  Future<void> _changeVolume(double val) async {
+    final clamped = val.clamp(0.0, 1.0);
+    if (mounted) {
+      setState(() {
+        _volume = clamped;
+        _isMuted = clamped == 0.0;
+      });
+    }
+    final controller = _betterPlayerController;
+    if (controller != null && controller.videoPlayerController != null) {
+      try {
+        await controller.setVolume(clamped);
+      } catch (e) {
+        debugPrint('Error setting channel stream volume: $e');
+      }
+    }
+  }
+
+  void _showVolumeDialog() {
+    showVolumeControlDialog(
+      context: context,
+      initialVolume: _isMuted ? 0.0 : _volume,
+      onVolumeChanged: _changeVolume,
+    );
+  }
+
+  void _applyFullscreenFit(BoxFit fit) {
+    if (mounted) {
+      setState(() {
+        _fullscreenFit = fit;
+      });
+    }
+    final controller = _betterPlayerController;
+    if (controller != null && controller.isFullScreen) {
+      controller.setOverriddenFit(fit);
+      if (controller.isPlaying() == true) {
+        controller.play();
+      }
+    }
+  }
+
+  void _showScreenFitDialog() {
+    final l10n = context.l10n;
+    final options = <(BoxFit, String, IconData)>[
+      (BoxFit.cover, l10n?.fitCover ?? 'Fill Screen', Icons.fit_screen_rounded),
+      (BoxFit.fill, l10n?.fitFill ?? 'Stretch', Icons.aspect_ratio_rounded),
+      (BoxFit.contain, l10n?.fitContain ?? 'Original', Icons.crop_free_rounded),
+    ];
+
+    showDialog<void>(
+      context: context,
+      useRootNavigator: true,
+      builder: (dialogContext) {
+        return AlertDialog(
+          scrollable: true,
+          backgroundColor: context.cardBg,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(20.r),
+            side: BorderSide(
+              color: context.isDark
+                  ? Colors.white.withValues(alpha: 0.1)
+                  : Colors.black.withValues(alpha: 0.1),
+            ),
+          ),
+          title: Row(
+            children: [
+              Icon(
+                Icons.aspect_ratio_rounded,
+                color: AppColors.primaryLight,
+                size: 22.sp,
+              ),
+              SizedBox(width: 8.w),
+              Flexible(
+                child: Text(
+                  l10n?.screenFit ?? 'Screen Fit',
+                  style: TextStyle(
+                    color: context.textPrimary,
+                    fontSize: 18.sp,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: options.map((opt) {
+              final (fit, label, icon) = opt;
+              final isSelected = _fullscreenFit == fit;
+              return ListTile(
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12.r),
+                ),
+                leading: Icon(
+                  icon,
+                  color: isSelected
+                      ? AppColors.primaryLight
+                      : context.textSecondary,
+                ),
+                title: Text(
+                  label,
+                  style: TextStyle(
+                    color: isSelected
+                        ? AppColors.primaryLight
+                        : context.textPrimary,
+                    fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
+                  ),
+                ),
+                trailing: isSelected
+                    ? const Icon(
+                        Icons.check_rounded,
+                        color: AppColors.primaryLight,
+                      )
+                    : null,
+                onTap: () {
+                  Navigator.of(dialogContext).pop();
+                  _applyFullscreenFit(fit);
+                },
+              );
+            }).toList(),
+          ),
+        );
+      },
+    );
   }
 
   Future<void> _setupPlayer(
@@ -380,17 +609,17 @@ class _ChannelStreamPageState extends State<ChannelStreamPage>
         });
       }
 
-      _startPlaybackWatchdog(stream);
-
       final betterPlayerConfiguration = BetterPlayerConfiguration(
         aspectRatio: 16 / 9,
         fit: BoxFit.contain,
         autoPlay: true,
         looping: false,
         allowedScreenSleep: false,
-        handleLifecycle: true,
+        // Lifecycle is managed by ChannelStreamPage so VisibilityDetector never
+        // pauses live TV on fullscreen transitions or modal overlays.
+        handleLifecycle: false,
         autoDispose: false,
-        expandToFill: false,
+        expandToFill: true,
         controlsConfiguration: BetterPlayerControlsConfiguration(
           showControls: true,
           enableFullscreen: true,
@@ -404,6 +633,26 @@ class _ChannelStreamPageState extends State<ChannelStreamPage>
           enableAudioTracks: true,
           enableSubtitles: true,
           enablePlaybackSpeed: false,
+          overflowMenuCustomItems: [
+            BetterPlayerOverflowMenuItem(
+              Icons.volume_up_rounded,
+              context.l10n?.volumeLevel ?? 'Volume Level',
+              () {
+                if (!_isDisposed && mounted) {
+                  _showVolumeDialog();
+                }
+              },
+            ),
+            BetterPlayerOverflowMenuItem(
+              Icons.aspect_ratio_rounded,
+              context.l10n?.screenFit ?? 'Screen Fit',
+              () {
+                if (!_isDisposed && mounted) {
+                  _showScreenFitDialog();
+                }
+              },
+            ),
+          ],
           controlBarColor: Colors.black.withAlpha(180),
           iconsColor: Colors.white,
           loadingColor: AppColors.primaryLight,
@@ -461,10 +710,10 @@ class _ChannelStreamPageState extends State<ChannelStreamPage>
         useAsmsAudioTracks: true,
         useAsmsSubtitles: true,
         bufferingConfiguration: const BetterPlayerBufferingConfiguration(
-          minBufferMs: 20000,
-          maxBufferMs: 60000,
-          bufferForPlaybackMs: 2000,
-          bufferForPlaybackAfterRebufferMs: 3500,
+          minBufferMs: 12000,
+          maxBufferMs: 25000,
+          bufferForPlaybackMs: 1500,
+          bufferForPlaybackAfterRebufferMs: 2500,
         ),
         cacheConfiguration: const BetterPlayerCacheConfiguration(
           useCache: false,
@@ -478,27 +727,52 @@ class _ChannelStreamPageState extends State<ChannelStreamPage>
         betterPlayerDataSource: betterPlayerDataSource,
       );
 
+      _betterPlayerController = controller;
+      _startPlaybackWatchdog(controller, stream);
+
       controller.addEventsListener((event) {
-        if (_isDisposed) return;
+        if (_isDisposed || _betterPlayerController != controller) return;
         final type = event.betterPlayerEventType;
 
-        if (type == BetterPlayerEventType.openFullscreen ||
-            type == BetterPlayerEventType.hideFullscreen) {
+        if (type == BetterPlayerEventType.openFullscreen) {
           _lastFullscreenTransitionAt = DateTime.now();
+          controller.setOverriddenFit(_fullscreenFit);
+        } else if (type == BetterPlayerEventType.hideFullscreen) {
+          _lastFullscreenTransitionAt = DateTime.now();
+          controller.setOverriddenFit(BoxFit.contain);
         } else if (type == BetterPlayerEventType.initialized) {
           _playbackWatchdogTimer?.cancel();
           _playbackWatchdogTimer = null;
           _bufferingWatchdogTimer?.cancel();
           _bufferingWatchdogTimer = null;
-          _retryCount = 0;
           _wasStreamPaused = false;
+          _armStabilityResetTimer(controller);
+          if (controller.videoPlayerController != null) {
+            try {
+              controller.setVolume(_isMuted ? 0.0 : _volume);
+            } catch (_) {}
+          }
           try {
-            controller.play();
+            if (controller.isPlaying() != true) {
+              controller.play();
+            }
           } catch (_) {}
           if (_hasStreamError && mounted) {
             setState(() {
               _hasStreamError = false;
             });
+          }
+        } else if (type == BetterPlayerEventType.setVolume) {
+          final rawVolume = event.parameters?['volume'];
+          if (rawVolume is num) {
+            final updated = rawVolume.toDouble().clamp(0.0, 1.0);
+            if (mounted &&
+                (_volume != updated || _isMuted != (updated == 0.0))) {
+              setState(() {
+                _volume = updated;
+                _isMuted = updated == 0.0;
+              });
+            }
           }
         } else if (type == BetterPlayerEventType.pause) {
           final inFullscreenTransition = _lastFullscreenTransitionAt != null &&
@@ -509,6 +783,8 @@ class _ChannelStreamPageState extends State<ChannelStreamPage>
           }
           _bufferingWatchdogTimer?.cancel();
           _bufferingWatchdogTimer = null;
+          _stabilityResetTimer?.cancel();
+          _stabilityResetTimer = null;
         } else if (type == BetterPlayerEventType.play) {
           if (_wasStreamPaused && !_isSyncingToLive) {
             _resyncToLiveEdge(controller, stream);
@@ -518,6 +794,7 @@ class _ChannelStreamPageState extends State<ChannelStreamPage>
           _playbackWatchdogTimer = null;
           _bufferingWatchdogTimer?.cancel();
           _bufferingWatchdogTimer = null;
+          _armStabilityResetTimer(controller);
           if (_hasStreamError && mounted) {
             setState(() {
               _hasStreamError = false;
@@ -527,74 +804,44 @@ class _ChannelStreamPageState extends State<ChannelStreamPage>
           if (_wasStreamPaused) return;
           _bufferingWatchdogTimer?.cancel();
           _bufferingWatchdogTimer = Timer(const Duration(seconds: 12), () {
-            if (_isDisposed || !mounted || _wasStreamPaused) return;
-            debugPrint('Buffering watchdog triggered for stream: $streamUrl');
-            final successState = _cubit.state is ChannelStreamSuccess
-                ? _cubit.state as ChannelStreamSuccess
-                : null;
-            final hasMultipleFeeds =
-                successState != null && successState.streams.length > 1;
-            if (hasMultipleFeeds) {
-              _trySwitchToNextFeed(showToast: true);
-            } else {
-              _disposeCurrentPlayer();
-              if (mounted) {
-                setState(() {
-                  _hasStreamError = true;
-                });
-              }
+            if (_isDisposed ||
+                !mounted ||
+                _wasStreamPaused ||
+                _betterPlayerController != controller) {
+              return;
             }
+            debugPrint('Buffering watchdog triggered for stream: $streamUrl');
+            _handleStreamFailure(
+              controller,
+              stream,
+              allowImmediateRetry: true,
+            );
           });
         } else if (type == BetterPlayerEventType.bufferingEnd) {
           _bufferingWatchdogTimer?.cancel();
           _bufferingWatchdogTimer = null;
+        } else if (type == BetterPlayerEventType.finished) {
+          if (!_wasStreamPaused && !_isSyncingToLive) {
+            debugPrint('Live stream finished unexpectedly; recovering: $streamUrl');
+            _handleStreamFailure(
+              controller,
+              stream,
+              allowImmediateRetry: true,
+            );
+          }
         } else if (type == BetterPlayerEventType.exception) {
           _isSyncingToLive = false;
-          _playbackWatchdogTimer?.cancel();
-          _playbackWatchdogTimer = null;
-          _bufferingWatchdogTimer?.cancel();
-          _bufferingWatchdogTimer = null;
           debugPrint(
             'BetterPlayer error: ${event.parameters?['exception'] ?? 'unknown'}',
           );
-          if (_isDisposed || !mounted) return;
-          if (!_hasStreamError) {
-            final successState = _cubit.state is ChannelStreamSuccess
-                ? _cubit.state as ChannelStreamSuccess
-                : null;
-            final hasMultipleFeeds =
-                successState != null && successState.streams.length > 1;
-
-            if (hasMultipleFeeds && _retryCount >= 1) {
-              _trySwitchToNextFeed(showToast: true);
-            } else if (_retryCount < 1) {
-              _retryCount++;
-              _reconnectTimer?.cancel();
-              _reconnectTimer = Timer(const Duration(milliseconds: 1500), () {
-                if (!_isDisposed && mounted) {
-                  _setupPlayer(stream, isRetry: true);
-                }
-              });
-            } else {
-              _disposeCurrentPlayer();
-              if (mounted) {
-                setState(() {
-                  _hasStreamError = true;
-                });
-              }
-            }
-          }
+          _handleStreamFailure(controller, stream);
         }
       });
 
       if (mounted && !_isDisposed) {
-        setState(() {
-          _betterPlayerController = controller;
-        });
+        setState(() {});
       } else {
-        try {
-          controller.dispose(forceDispose: true);
-        } catch (_) {}
+        _disposeCurrentPlayer();
       }
     } catch (e) {
       debugPrint('Error initializing BetterPlayerController: $e');
@@ -703,6 +950,7 @@ class _ChannelStreamPageState extends State<ChannelStreamPage>
     final l10n = context.l10n;
 
     return OfflineWrapper(
+      debounceDuration: const Duration(seconds: 3),
       onOnline: _handleOnline,
       onOffline: _handleOffline,
       onRetry: () {
@@ -931,75 +1179,132 @@ class _ChannelStreamPageState extends State<ChannelStreamPage>
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
                   children: [
-                    Container(
-                      padding: EdgeInsets.symmetric(
-                        horizontal: 10.w,
-                        vertical: 4.h,
-                      ),
-                      decoration: BoxDecoration(
-                        color: Colors.redAccent.withAlpha(40),
-                        borderRadius: BorderRadius.circular(8.r),
-                        border: Border.all(color: Colors.redAccent, width: 1),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
+                    Expanded(
+                      child: Wrap(
+                        spacing: 8.w,
+                        runSpacing: 8.h,
+                        crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
-                          Icon(
-                            Icons.circle,
-                            color: Colors.redAccent,
-                            size: 8.sp,
-                          ),
-                          SizedBox(width: 6.w),
-                          Text(
-                            l10n?.live ?? 'LIVE',
-                            style: TextStyle(
-                              color: Colors.redAccent,
-                              fontSize: 12.sp,
-                              fontWeight: FontWeight.bold,
+                          Container(
+                            padding: EdgeInsets.symmetric(
+                              horizontal: 10.w,
+                              vertical: 4.h,
+                            ),
+                            decoration: BoxDecoration(
+                              color: Colors.redAccent.withAlpha(40),
+                              borderRadius: BorderRadius.circular(8.r),
+                              border: Border.all(
+                                color: Colors.redAccent,
+                                width: 1,
+                              ),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  Icons.circle,
+                                  color: Colors.redAccent,
+                                  size: 8.sp,
+                                ),
+                                SizedBox(width: 6.w),
+                                Text(
+                                  l10n?.live ?? 'LIVE',
+                                  style: TextStyle(
+                                    color: Colors.redAccent,
+                                    fontSize: 12.sp,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
+                              ],
                             ),
                           ),
+                          if (stream.quality != null &&
+                              stream.quality!.isNotEmpty)
+                            Container(
+                              padding: EdgeInsets.symmetric(
+                                horizontal: 10.w,
+                                vertical: 4.h,
+                              ),
+                              decoration: BoxDecoration(
+                                color: AppColors.primary.withAlpha(150),
+                                borderRadius: BorderRadius.circular(8.r),
+                              ),
+                              child: Text(
+                                stream.quality!,
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                            ),
+                          if (stream.label != null && stream.label!.isNotEmpty)
+                            Container(
+                              padding: EdgeInsets.symmetric(
+                                horizontal: 10.w,
+                                vertical: 4.h,
+                              ),
+                              decoration: BoxDecoration(
+                                color: context.cardBg,
+                                borderRadius: BorderRadius.circular(8.r),
+                              ),
+                              child: Text(
+                                stream.label!,
+                                style: TextStyle(
+                                  color: context.textSecondary,
+                                  fontSize: 12.sp,
+                                ),
+                              ),
+                            ),
                         ],
                       ),
                     ),
-                    if (stream.quality != null &&
-                        stream.quality!.isNotEmpty) ...[
+                    if (!isWeb) ...[
                       SizedBox(width: 8.w),
-                      Container(
-                        padding: EdgeInsets.symmetric(
-                          horizontal: 10.w,
-                          vertical: 4.h,
-                        ),
-                        decoration: BoxDecoration(
-                          color: AppColors.primary.withAlpha(150),
-                          borderRadius: BorderRadius.circular(8.r),
-                        ),
-                        child: Text(
-                          stream.quality!,
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 12,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                      ),
-                    ],
-                    if (stream.label != null && stream.label!.isNotEmpty) ...[
-                      SizedBox(width: 8.w),
-                      Container(
-                        padding: EdgeInsets.symmetric(
-                          horizontal: 10.w,
-                          vertical: 4.h,
-                        ),
-                        decoration: BoxDecoration(
-                          color: context.cardBg,
-                          borderRadius: BorderRadius.circular(8.r),
-                        ),
-                        child: Text(
-                          stream.label!,
-                          style: TextStyle(
-                            color: context.textSecondary,
-                            fontSize: 12.sp,
+                      Tooltip(
+                        message: l10n?.volumeLevel ?? 'Volume Level',
+                        child: InkWell(
+                          onTap: _showVolumeDialog,
+                          borderRadius: BorderRadius.circular(12.r),
+                          child: Container(
+                            padding: EdgeInsets.symmetric(
+                              horizontal: 10.w,
+                              vertical: 6.h,
+                            ),
+                            decoration: BoxDecoration(
+                              color: context.cardBg,
+                              borderRadius: BorderRadius.circular(12.r),
+                              border: Border.all(
+                                color: context.isDark
+                                    ? Colors.white.withValues(alpha: 0.1)
+                                    : Colors.black.withValues(alpha: 0.1),
+                              ),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  _isMuted || _volume == 0.0
+                                      ? Icons.volume_off_rounded
+                                      : Icons.volume_up_rounded,
+                                  color: AppColors.primaryLight,
+                                  size: 20.sp,
+                                ),
+                                SizedBox(width: 6.w),
+                                Text(
+                                  _isMuted || _volume == 0.0
+                                      ? (l10n?.mute ?? 'Mute')
+                                      : '${(_volume * 100).round()}%',
+                                  style: TextStyle(
+                                    color: context.textPrimary,
+                                    fontSize: 12.sp,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
                         ),
                       ),

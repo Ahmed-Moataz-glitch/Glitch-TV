@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:ui';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:glitch_tv/core/utils/api_result.dart';
 import 'package:glitch_tv/features/channel_details/data/api/channel_details_api.dart';
@@ -11,6 +12,7 @@ import 'package:glitch_tv/features/channel_details/domain/entities/epg_programme
 import 'package:glitch_tv/features/channel_details/domain/repo/repo/channel_details_repo.dart';
 import 'package:glitch_tv/features/channel_details/domain/use_case/fetch_channel_streams_use_case.dart';
 import 'package:glitch_tv/features/channel_details/domain/use_case/fetch_epg_guide_use_case.dart';
+import 'package:glitch_tv/features/channel_details/presentation/view/pages/channel_stream_page.dart';
 import 'package:glitch_tv/features/channel_details/presentation/view_model/channel_details_cubit.dart';
 import 'package:glitch_tv/features/channel_details/presentation/view_model/channel_stream_cubit.dart';
 import 'package:glitch_tv/features/channel_details/presentation/view_model/channel_stream_state.dart';
@@ -309,6 +311,56 @@ Some header text before xml preamble
 
       expect(lateProgramme.isOnDate(date), isTrue);
       expect(lateProgramme.isOnDate(DateTime(2026, 12, 4)), isTrue);
+    });
+
+    test('ChannelStreamRecoveryPolicy ignores inactive lifecycle and retries in-place first', () {
+      expect(
+        ChannelStreamRecoveryPolicy.shouldPauseForLifecycle(
+          AppLifecycleState.inactive,
+        ),
+        isFalse,
+      );
+      expect(
+        ChannelStreamRecoveryPolicy.shouldPauseForLifecycle(
+          AppLifecycleState.paused,
+        ),
+        isTrue,
+      );
+      expect(
+        ChannelStreamRecoveryPolicy.shouldPauseForLifecycle(
+          AppLifecycleState.detached,
+        ),
+        isTrue,
+      );
+
+      expect(
+        ChannelStreamRecoveryPolicy.decideFailureAction(
+          retryCount: 0,
+          hasMultipleFeeds: true,
+        ),
+        StreamFailureAction.retryInPlace,
+      );
+      expect(
+        ChannelStreamRecoveryPolicy.decideFailureAction(
+          retryCount: 1,
+          hasMultipleFeeds: false,
+        ),
+        StreamFailureAction.retryInPlace,
+      );
+      expect(
+        ChannelStreamRecoveryPolicy.decideFailureAction(
+          retryCount: ChannelStreamRecoveryPolicy.maxInPlaceRetries,
+          hasMultipleFeeds: true,
+        ),
+        StreamFailureAction.switchFeed,
+      );
+      expect(
+        ChannelStreamRecoveryPolicy.decideFailureAction(
+          retryCount: ChannelStreamRecoveryPolicy.maxInPlaceRetries,
+          hasMultipleFeeds: false,
+        ),
+        StreamFailureAction.showError,
+      );
     });
   });
 }

@@ -49,8 +49,6 @@ class _ChannelDetailsPageState extends State<ChannelDetailsPage> {
     );
 
     _cubit.loadEpg();
-    // Prefetch channel streams in the background so player opens instantly
-    api.fetchStreams();
   }
 
   @override

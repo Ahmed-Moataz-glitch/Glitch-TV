@@ -5,6 +5,7 @@ import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:glitch_tv/core/utils/app_colors.dart';
 import 'package:glitch_tv/core/utils/app_constants.dart';
 import 'package:glitch_tv/core/utils/app_router.dart';
+import 'package:glitch_tv/features/settings/presentation/view/widgets/data_usage_card.dart';
 import 'package:glitch_tv/l10n/app_localizations.dart';
 import 'package:glitch_tv/features/settings/presentation/view_model/settings_cubit.dart';
 import 'package:glitch_tv/features/settings/presentation/view_model/settings_state.dart';
@@ -105,6 +106,17 @@ class _SettingsPageState extends State<SettingsPage> {
                       l10n: l10n,
                     ),
                 
+                    SizedBox(height: 16.h),
+
+                    // Data Usage Section
+                    _buildSectionHeader(
+                      title: l10n?.dataUsage ?? 'Data Usage',
+                      icon: Icons.data_usage_rounded,
+                      textPrimary: textPrimary,
+                    ),
+                    SizedBox(height: 12.h),
+                    const DataUsageCard(),
+
                     SizedBox(height: 16.h),
 
                     // Downloads Section

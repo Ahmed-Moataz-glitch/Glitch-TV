@@ -733,6 +733,90 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Connection restored. Resuming stream...'**
   String get resumingStream;
+
+  /// No description provided for @volumeLevel.
+  ///
+  /// In en, this message translates to:
+  /// **'Volume Level'**
+  String get volumeLevel;
+
+  /// No description provided for @mute.
+  ///
+  /// In en, this message translates to:
+  /// **'Mute'**
+  String get mute;
+
+  /// No description provided for @done.
+  ///
+  /// In en, this message translates to:
+  /// **'Done'**
+  String get done;
+
+  /// No description provided for @screenFit.
+  ///
+  /// In en, this message translates to:
+  /// **'Screen Fit'**
+  String get screenFit;
+
+  /// No description provided for @fitCover.
+  ///
+  /// In en, this message translates to:
+  /// **'Fill Screen'**
+  String get fitCover;
+
+  /// No description provided for @fitFill.
+  ///
+  /// In en, this message translates to:
+  /// **'Stretch'**
+  String get fitFill;
+
+  /// No description provided for @fitContain.
+  ///
+  /// In en, this message translates to:
+  /// **'Original'**
+  String get fitContain;
+
+  /// No description provided for @dataUsage.
+  ///
+  /// In en, this message translates to:
+  /// **'Data Usage'**
+  String get dataUsage;
+
+  /// No description provided for @totalDataUsed.
+  ///
+  /// In en, this message translates to:
+  /// **'Total Data Used'**
+  String get totalDataUsed;
+
+  /// No description provided for @sessionDataUsed.
+  ///
+  /// In en, this message translates to:
+  /// **'Current Session'**
+  String get sessionDataUsed;
+
+  /// No description provided for @resetDataUsage.
+  ///
+  /// In en, this message translates to:
+  /// **'Reset'**
+  String get resetDataUsage;
+
+  /// No description provided for @resetDataUsageTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Reset Data Counter'**
+  String get resetDataUsageTitle;
+
+  /// No description provided for @resetDataUsageConfirm.
+  ///
+  /// In en, this message translates to:
+  /// **'Are you sure you want to reset the data usage counter to 0 MB?'**
+  String get resetDataUsageConfirm;
+
+  /// No description provided for @mbUnit.
+  ///
+  /// In en, this message translates to:
+  /// **'MB'**
+  String get mbUnit;
 }
 
 class _AppLocalizationsDelegate

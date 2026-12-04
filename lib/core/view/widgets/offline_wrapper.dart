@@ -14,6 +14,7 @@ class OfflineWrapper extends StatefulWidget {
   final VoidCallback? onOnline;
   final VoidCallback? onOffline;
   final Widget Function(BuildContext context)? offlineBuilder;
+  final Duration debounceDuration;
 
   const OfflineWrapper({
     super.key,
@@ -22,6 +23,7 @@ class OfflineWrapper extends StatefulWidget {
     this.onOnline,
     this.onOffline,
     this.offlineBuilder,
+    this.debounceDuration = const Duration(milliseconds: 400),
   });
 
   @override
@@ -34,7 +36,7 @@ class _OfflineWrapperState extends State<OfflineWrapper> {
   @override
   Widget build(BuildContext context) {
     return OfflineBuilder(
-      debounceDuration: const Duration(milliseconds: 400),
+      debounceDuration: widget.debounceDuration,
       connectivityBuilder: (
         BuildContext context,
         List<ConnectivityResult> connectivity,

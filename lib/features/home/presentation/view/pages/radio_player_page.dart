@@ -6,6 +6,7 @@ import 'package:glitch_tv/core/services/radio_audio_controller.dart';
 import 'package:glitch_tv/core/utils/app_colors.dart';
 import 'package:glitch_tv/core/utils/app_theme.dart';
 import 'package:glitch_tv/core/utils/app_toast.dart';
+import 'package:glitch_tv/core/view/widgets/volume_control_dialog.dart';
 import 'package:glitch_tv/features/home/domain/entities/radio_station_entity.dart';
 import 'package:glitch_tv/features/home/presentation/view_model/home_cubit.dart';
 import 'package:share_plus/share_plus.dart';
@@ -131,121 +132,10 @@ class _RadioPlayerPageState extends State<RadioPlayerPage>
   }
 
   void _showVolumeDialog() {
-    showDialog(
+    showVolumeControlDialog(
       context: context,
-      builder: (context) {
-        return StatefulBuilder(
-          builder: (context, setDialogState) {
-            final currentVol = _isMuted ? 0.0 : _volume;
-            return AlertDialog(
-              backgroundColor: context.cardBg,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(20.r),
-                side: BorderSide(
-                  color: context.isDark
-                      ? Colors.white.withValues(alpha: 0.1)
-                      : Colors.black.withValues(alpha: 0.1),
-                ),
-              ),
-              title: Row(
-                children: [
-                  Icon(
-                    currentVol == 0.0
-                        ? Icons.volume_off_rounded
-                        : Icons.volume_up_rounded,
-                    color: AppColors.primaryLight,
-                    size: 24.sp,
-                  ),
-                  SizedBox(width: 8.w),
-                  Text(
-                    'Volume Level',
-                    style: TextStyle(
-                      color: context.textPrimary,
-                      fontSize: 18.sp,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                ],
-              ),
-              content: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    '${(currentVol * 100).round()}%',
-                    style: TextStyle(
-                      color: AppColors.primaryLight,
-                      fontSize: 26.sp,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                  SizedBox(height: 16.h),
-                  SliderTheme(
-                    data: SliderThemeData(
-                      activeTrackColor: AppColors.primary,
-                      inactiveTrackColor: context.scaffoldBg,
-                      thumbColor: AppColors.primaryLight,
-                      overlayColor: AppColors.primary.withAlpha(30),
-                      trackHeight: 5.h,
-                    ),
-                    child: Slider(
-                      value: currentVol,
-                      min: 0.0,
-                      max: 1.0,
-                      onChanged: (val) {
-                        setDialogState(() {
-                          _changeVolume(val);
-                        });
-                      },
-                    ),
-                  ),
-                  SizedBox(height: 16.h),
-                  Wrap(
-                    spacing: 8.w,
-                    runSpacing: 8.h,
-                    alignment: WrapAlignment.center,
-                    children: [0.0, 0.25, 0.5, 0.75, 1.0].map((level) {
-                      final label = level == 0.0
-                          ? 'Mute'
-                          : '${(level * 100).toInt()}%';
-                      final isSel = (currentVol - level).abs() < 0.05;
-                      return ChoiceChip(
-                        label: Text(label),
-                        selected: isSel,
-                        selectedColor: AppColors.primary,
-                        backgroundColor: context.scaffoldBg,
-                        labelStyle: TextStyle(
-                          color: isSel ? Colors.white : context.textPrimary,
-                          fontSize: 12.sp,
-                          fontWeight: isSel ? FontWeight.bold : FontWeight.w500,
-                        ),
-                        onSelected: (_) {
-                          setDialogState(() {
-                            _changeVolume(level);
-                          });
-                        },
-                        showCheckmark: false,
-                      );
-                    }).toList(),
-                  ),
-                ],
-              ),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.pop(context),
-                  child: const Text(
-                    'Done',
-                    style: TextStyle(
-                      color: AppColors.primary,
-                      fontSize: 14,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                ),
-              ],
-            );
-          },
-        );
-      },
+      initialVolume: _isMuted ? 0.0 : _volume,
+      onVolumeChanged: _changeVolume,
     );
   }
 

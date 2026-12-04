@@ -25,8 +25,9 @@ class RadioAudioController extends ChangeNotifier with WidgetsBindingObserver {
   static final RadioAudioController instance = RadioAudioController._();
 
   static const int maxReconnectAttempts = 12;
-  static const Duration stallTimeout = Duration(seconds: 14);
+  static const Duration stallTimeout = Duration(seconds: 20);
   static const Duration healthyPlaybackThreshold = Duration(seconds: 10);
+  static const Duration _bufferProgressEpsilon = Duration(milliseconds: 500);
 
   static const List<Duration> _retryDelays = [
     Duration(milliseconds: 500),
@@ -57,6 +58,7 @@ class RadioAudioController extends ChangeNotifier with WidgetsBindingObserver {
   int _loadGeneration = 0;
   int _errorVersion = 0;
   String? _lastErrorMessage;
+  Duration _watchdogStartBuffered = Duration.zero;
 
   Timer? _switchDebounceTimer;
   Timer? _reconnectTimer;
@@ -104,6 +106,22 @@ class RadioAudioController extends ChangeNotifier with WidgetsBindingObserver {
         processingState == ProcessingState.idle;
   }
 
+  /// Avoids resetting an active stream while bytes are still arriving on a slow
+  /// connection; only triggers reconnect if buffering has truly stalled.
+  static bool shouldReconnectOnStall({
+    required bool isPlaying,
+    required ProcessingState processingState,
+    required Duration currentBuffered,
+    required Duration previousBuffered,
+  }) {
+    final isStuck = !isPlaying ||
+        processingState == ProcessingState.loading ||
+        processingState == ProcessingState.buffering ||
+        processingState == ProcessingState.idle;
+    if (!isStuck) return false;
+    return currentBuffered <= previousBuffered + _bufferProgressEpsilon;
+  }
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed &&
@@ -131,10 +149,10 @@ class RadioAudioController extends ChangeNotifier with WidgetsBindingObserver {
       userAgent: 'GlitchTV/1.0 (Linux; Android) ExoPlayerLib/2.19',
       audioLoadConfiguration: const AudioLoadConfiguration(
         androidLoadControl: AndroidLoadControl(
-          minBufferDuration: Duration(seconds: 15),
-          maxBufferDuration: Duration(seconds: 50),
-          bufferForPlaybackDuration: Duration(seconds: 2),
-          bufferForPlaybackAfterRebufferDuration: Duration(seconds: 4),
+          minBufferDuration: Duration(seconds: 8),
+          maxBufferDuration: Duration(seconds: 20),
+          bufferForPlaybackDuration: Duration(milliseconds: 1500),
+          bufferForPlaybackAfterRebufferDuration: Duration(milliseconds: 2500),
           prioritizeTimeOverSizeThresholds: true,
         ),
       ),
@@ -234,17 +252,28 @@ class RadioAudioController extends ChangeNotifier with WidgetsBindingObserver {
 
   void _ensureBufferingWatchdog() {
     if (_bufferingWatchdogTimer?.isActive ?? false) return;
+    final player = _radioPlayer;
+    _watchdogStartBuffered = player?.bufferedPosition ?? Duration.zero;
     _bufferingWatchdogTimer = Timer(stallTimeout, () {
+      _bufferingWatchdogTimer = null;
       if (!_shouldBePlaying || currentStation == null) return;
-      final player = _radioPlayer;
-      if (player == null) return;
-      final st = player.processingState;
-      if (!player.playing ||
-          st == ProcessingState.loading ||
-          st == ProcessingState.buffering ||
-          st == ProcessingState.idle) {
+      final activePlayer = _radioPlayer;
+      if (activePlayer == null) return;
+      final st = activePlayer.processingState;
+      final currentBuffered = activePlayer.bufferedPosition;
+      if (shouldReconnectOnStall(
+        isPlaying: activePlayer.playing,
+        processingState: st,
+        currentBuffered: currentBuffered,
+        previousBuffered: _watchdogStartBuffered,
+      )) {
         debugPrint('Radio buffering watchdog triggered; reconnecting...');
         _scheduleReconnect(immediate: true);
+      } else if (!activePlayer.playing ||
+          st == ProcessingState.loading ||
+          st == ProcessingState.buffering) {
+        // Data is still arriving slowly; keep the connection and re-arm watchdog.
+        _ensureBufferingWatchdog();
       }
     });
   }

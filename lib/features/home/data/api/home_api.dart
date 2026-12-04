@@ -21,10 +21,10 @@ class HomeApi {
   static const String _radioCacheKey = 'home_radio_cache';
   static const String _podcastsCacheKey = 'home_podcasts_cache';
 
-  static const Duration _logosTtl = Duration(hours: 48);
-  static const Duration _channelsTtl = Duration(hours: 48);
-  static const Duration _radioTtl = Duration(hours: 24);
-  static const Duration _podcastsTtl = Duration(hours: 12);
+  static const Duration _logosTtl = Duration(hours: 72);
+  static const Duration _channelsTtl = Duration(hours: 72);
+  static const Duration _radioTtl = Duration(hours: 48);
+  static const Duration _podcastsTtl = Duration(hours: 24);
 
   static void clearMemoryCache() {
     _memoryLogos = null;

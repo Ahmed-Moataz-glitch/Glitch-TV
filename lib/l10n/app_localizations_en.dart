@@ -335,4 +335,47 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get resumingStream => 'Connection restored. Resuming stream...';
+
+  @override
+  String get volumeLevel => 'Volume Level';
+
+  @override
+  String get mute => 'Mute';
+
+  @override
+  String get done => 'Done';
+
+  @override
+  String get screenFit => 'Screen Fit';
+
+  @override
+  String get fitCover => 'Fill Screen';
+
+  @override
+  String get fitFill => 'Stretch';
+
+  @override
+  String get fitContain => 'Original';
+
+  @override
+  String get dataUsage => 'Data Usage';
+
+  @override
+  String get totalDataUsed => 'Total Data Used';
+
+  @override
+  String get sessionDataUsed => 'Current Session';
+
+  @override
+  String get resetDataUsage => 'Reset';
+
+  @override
+  String get resetDataUsageTitle => 'Reset Data Counter';
+
+  @override
+  String get resetDataUsageConfirm =>
+      'Are you sure you want to reset the data usage counter to 0 MB?';
+
+  @override
+  String get mbUnit => 'MB';
 }

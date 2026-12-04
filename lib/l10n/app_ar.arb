@@ -115,5 +115,19 @@
   "playOffline": "تشغيل بدون إنترنت",
   "searchDownloads": "البحث في التنزيلات...",
   "connectionRestored": "تم استعادة الاتصال بالإنترنت",
-  "resumingStream": "تم استعادة الاتصال. جاري استئناف البث..."
+  "resumingStream": "تم استعادة الاتصال. جاري استئناف البث...",
+  "volumeLevel": "مستوى الصوت",
+  "mute": "كتم",
+  "done": "تم",
+  "screenFit": "ملاءمة الشاشة",
+  "fitCover": "ملء الشاشة",
+  "fitFill": "تمديد",
+  "fitContain": "الحجم الأصلي",
+  "dataUsage": "استهلاك البيانات",
+  "totalDataUsed": "إجمالي الاستهلاك",
+  "sessionDataUsed": "الجلسة الحالية",
+  "resetDataUsage": "تصفير",
+  "resetDataUsageTitle": "تصفير عداد البيانات",
+  "resetDataUsageConfirm": "هل أنت متأكد من تصفير عداد استهلاك البيانات إلى 0 ميجابايت؟",
+  "mbUnit": "ميجابايت"
 }

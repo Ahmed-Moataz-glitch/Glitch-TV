@@ -148,5 +148,40 @@ void main() {
         const Duration(seconds: 30),
       );
     });
+
+    test('shouldReconnectOnStall skips reconnect while buffer advances', () {
+      // Buffering is still making progress on a slow connection -> do not kill connection
+      expect(
+        RadioAudioController.shouldReconnectOnStall(
+          isPlaying: false,
+          processingState: ProcessingState.buffering,
+          currentBuffered: const Duration(seconds: 6),
+          previousBuffered: const Duration(seconds: 3),
+        ),
+        isFalse,
+      );
+
+      // Buffering completely stalled without progress -> trigger reconnect
+      expect(
+        RadioAudioController.shouldReconnectOnStall(
+          isPlaying: false,
+          processingState: ProcessingState.buffering,
+          currentBuffered: const Duration(seconds: 3),
+          previousBuffered: const Duration(seconds: 3),
+        ),
+        isTrue,
+      );
+
+      // Actively playing with advancing buffer -> never reconnect
+      expect(
+        RadioAudioController.shouldReconnectOnStall(
+          isPlaying: true,
+          processingState: ProcessingState.ready,
+          currentBuffered: const Duration(seconds: 10),
+          previousBuffered: const Duration(seconds: 10),
+        ),
+        isFalse,
+      );
+    });
   });
 }

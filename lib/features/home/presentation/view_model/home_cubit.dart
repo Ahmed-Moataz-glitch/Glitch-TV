@@ -11,7 +11,6 @@ import 'package:glitch_tv/features/home/domain/entities/radio_station_entity.dar
 import 'package:glitch_tv/features/home/domain/use_case/fetch_channels_use_case.dart';
 import 'package:glitch_tv/features/home/domain/use_case/fetch_logos_use_case.dart';
 import 'package:glitch_tv/features/home/domain/use_case/fetch_podcasts_use_case.dart';
-import 'package:glitch_tv/features/channel_details/data/api/channel_details_api.dart';
 import 'package:glitch_tv/features/home/domain/use_case/fetch_radio_stations_use_case.dart';
 
 part 'home_state.dart';
@@ -30,7 +29,6 @@ class HomeCubit extends Cubit<HomeState> {
   String _selectedCategory = 'All';
   String _searchQuery = '';
   Timer? _searchDebounce;
-  Timer? _prewarmTimer;
   int _filterGeneration = 0;
 
   static final RegExp _nonAlnumSpaceRegex = RegExp(r'[^a-zA-Z0-9]');
@@ -45,7 +43,6 @@ class HomeCubit extends Cubit<HomeState> {
   @override
   Future<void> close() {
     _searchDebounce?.cancel();
-    _prewarmTimer?.cancel();
     return super.close();
   }
 
@@ -241,14 +238,6 @@ class HomeCubit extends Cubit<HomeState> {
       _featuredItemEntities = List.from(_allItemEntities);
 
       await _applyFilters();
-
-      // Pre-warm channel streams cache in background after UI settles
-      _prewarmTimer?.cancel();
-      _prewarmTimer = Timer(const Duration(milliseconds: 350), () {
-        if (!isClosed) {
-          ChannelDetailsApi().fetchStreams(forceRefresh: forceRefresh);
-        }
-      });
     } catch (e) {
       if (!isClosed) {
         emit(HomeError('Failed to load channels: ${e.toString()}'));

@@ -8,7 +8,7 @@ import 'package:xml/xml.dart';
 
 class PodcastDetailsApi {
   static final Map<String, List<PodcastEpisodeDto>> _cache = {};
-  static const Duration _episodesTtl = Duration(hours: 6);
+  static const Duration _episodesTtl = Duration(hours: 12);
 
   static void clearCache() {
     _cache.clear();
