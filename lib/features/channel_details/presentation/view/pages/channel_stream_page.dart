@@ -73,7 +73,6 @@ class _ChannelStreamPageState extends State<ChannelStreamPage>
   bool _isSyncingToLive = false;
   double _volume = 1.0;
   bool _isMuted = false;
-  BoxFit _fullscreenFit = BoxFit.cover;
   DateTime? _lastFullscreenTransitionAt;
   int _retryCount = 0;
   Timer? _reconnectTimer;
@@ -477,106 +476,6 @@ class _ChannelStreamPageState extends State<ChannelStreamPage>
     );
   }
 
-  void _applyFullscreenFit(BoxFit fit) {
-    if (mounted) {
-      setState(() {
-        _fullscreenFit = fit;
-      });
-    }
-    final controller = _betterPlayerController;
-    if (controller != null && controller.isFullScreen) {
-      controller.setOverriddenFit(fit);
-      if (controller.isPlaying() == true) {
-        controller.play();
-      }
-    }
-  }
-
-  void _showScreenFitDialog() {
-    final l10n = context.l10n;
-    final options = <(BoxFit, String, IconData)>[
-      (BoxFit.cover, l10n?.fitCover ?? 'Fill Screen', Icons.fit_screen_rounded),
-      (BoxFit.fill, l10n?.fitFill ?? 'Stretch', Icons.aspect_ratio_rounded),
-      (BoxFit.contain, l10n?.fitContain ?? 'Original', Icons.crop_free_rounded),
-    ];
-
-    showDialog<void>(
-      context: context,
-      useRootNavigator: true,
-      builder: (dialogContext) {
-        return AlertDialog(
-          scrollable: true,
-          backgroundColor: context.cardBg,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(20.r),
-            side: BorderSide(
-              color: context.isDark
-                  ? Colors.white.withValues(alpha: 0.1)
-                  : Colors.black.withValues(alpha: 0.1),
-            ),
-          ),
-          title: Row(
-            children: [
-              Icon(
-                Icons.aspect_ratio_rounded,
-                color: AppColors.primaryLight,
-                size: 22.sp,
-              ),
-              SizedBox(width: 8.w),
-              Flexible(
-                child: Text(
-                  l10n?.screenFit ?? 'Screen Fit',
-                  style: TextStyle(
-                    color: context.textPrimary,
-                    fontSize: 18.sp,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: options.map((opt) {
-              final (fit, label, icon) = opt;
-              final isSelected = _fullscreenFit == fit;
-              return ListTile(
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12.r),
-                ),
-                leading: Icon(
-                  icon,
-                  color: isSelected
-                      ? AppColors.primaryLight
-                      : context.textSecondary,
-                ),
-                title: Text(
-                  label,
-                  style: TextStyle(
-                    color: isSelected
-                        ? AppColors.primaryLight
-                        : context.textPrimary,
-                    fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
-                  ),
-                ),
-                trailing: isSelected
-                    ? const Icon(
-                        Icons.check_rounded,
-                        color: AppColors.primaryLight,
-                      )
-                    : null,
-                onTap: () {
-                  Navigator.of(dialogContext).pop();
-                  _applyFullscreenFit(fit);
-                },
-              );
-            }).toList(),
-          ),
-        );
-      },
-    );
-  }
-
   Future<void> _setupPlayer(
     ChannelStreamEntity stream, {
     bool isRetry = false,
@@ -619,12 +518,12 @@ class _ChannelStreamPageState extends State<ChannelStreamPage>
         // pauses live TV on fullscreen transitions or modal overlays.
         handleLifecycle: false,
         autoDispose: false,
-        expandToFill: true,
+        expandToFill: false,
         controlsConfiguration: BetterPlayerControlsConfiguration(
           showControls: true,
           enableFullscreen: true,
           enablePlayPause: true,
-          enableMute: true,
+          enableMute: false,
           enableProgressBar: false,
           enableProgressBarDrag: false,
           enableProgressText: false,
@@ -640,15 +539,6 @@ class _ChannelStreamPageState extends State<ChannelStreamPage>
               () {
                 if (!_isDisposed && mounted) {
                   _showVolumeDialog();
-                }
-              },
-            ),
-            BetterPlayerOverflowMenuItem(
-              Icons.aspect_ratio_rounded,
-              context.l10n?.screenFit ?? 'Screen Fit',
-              () {
-                if (!_isDisposed && mounted) {
-                  _showScreenFitDialog();
                 }
               },
             ),
@@ -734,12 +624,9 @@ class _ChannelStreamPageState extends State<ChannelStreamPage>
         if (_isDisposed || _betterPlayerController != controller) return;
         final type = event.betterPlayerEventType;
 
-        if (type == BetterPlayerEventType.openFullscreen) {
+        if (type == BetterPlayerEventType.openFullscreen ||
+            type == BetterPlayerEventType.hideFullscreen) {
           _lastFullscreenTransitionAt = DateTime.now();
-          controller.setOverriddenFit(_fullscreenFit);
-        } else if (type == BetterPlayerEventType.hideFullscreen) {
-          _lastFullscreenTransitionAt = DateTime.now();
-          controller.setOverriddenFit(BoxFit.contain);
         } else if (type == BetterPlayerEventType.initialized) {
           _playbackWatchdogTimer?.cancel();
           _playbackWatchdogTimer = null;
